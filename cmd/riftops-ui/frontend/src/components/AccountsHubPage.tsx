@@ -818,7 +818,7 @@ export default function AccountsHubPage({
                     <span className="text-xs font-bold text-[#f0e6d2] truncate">
                       Riot Client Active:{' '}
                       <span className="text-[#0ac8b9]">
-                        {connectedAccount.riotId || 'Connected Account'}
+                        {streamerMode ? 'Piltover Scout#EUNE' : (connectedAccount.riotId || 'Connected Account')}
                       </span>
                     </span>
                     {connectedAccount.region && (
@@ -867,7 +867,7 @@ export default function AccountsHubPage({
                GRID VIEW: COMMANDING HEXTECH HERO CARDS
                ═══════════════════════════════════════════════ */
             <div className="accounts-grid">
-              {displayedProfiles.map((profile) => {
+              {displayedProfiles.map((profile, index) => {
                 const rank = getRankData(profile, queueMode);
                 const tier = normalizeTier(rank.tier);
                 const progress = calculateLpProgress(rank);
@@ -885,11 +885,19 @@ export default function AccountsHubPage({
                 );
 
                 const tierPalette = TIER_PALETTES[tier] || TIER_PALETTES.Unranked;
-                const parsedRiotId = parseRiotId(
-                  streamerMode ? 'Demo Player#EUW' : profile.riotId,
-                  profile.name
-                );
-                const fullName = streamerMode ? 'Demo Player#EUW' : (profile.riotId || profile.name);
+                const LORE_NAMES = [
+                  'Piltover Scout#EUNE',
+                  'Targon Stargazer#EUW',
+                  'Bandle Gunner#EUW',
+                  'Zaunite Chemist#EUW',
+                  'Noxian Vanguard#EUW',
+                  'Ionian Mystic#ME'
+                ];
+                const resolvedName = streamerMode
+                  ? (LORE_NAMES[index % LORE_NAMES.length])
+                  : (profile.riotId || profile.name);
+                const parsedRiotId = parseRiotId(resolvedName, profile.name);
+                const fullName = resolvedName;
 
                 // Secondary queue rank
                 const secondaryRank = queueMode === 'solo' ? profile.rank?.flex : profile.rank?.solo;
@@ -1219,7 +1227,7 @@ export default function AccountsHubPage({
                LIST VIEW: HIGH-DENSITY COMPACT TABLE
                ═══════════════════════════════════════════════ */
             <div className="accounts-list">
-              {displayedProfiles.map((profile) => {
+              {displayedProfiles.map((profile, index) => {
                 const rank = getRankData(profile, queueMode);
                 const tier = normalizeTier(rank.tier);
                 const isActive = profile.id === activeProfileId;
@@ -1227,7 +1235,17 @@ export default function AccountsHubPage({
                 const status = statuses[profile.id];
                 const sessionInfo = getSessionInfo(status);
                 const tierPalette = TIER_PALETTES[tier] || TIER_PALETTES.Unranked;
-                const fullName = streamerMode ? 'Demo Player#EUW' : (profile.riotId || profile.name);
+                const LORE_NAMES = [
+                  'Piltover Scout#EUNE',
+                  'Targon Stargazer#EUW',
+                  'Bandle Gunner#EUW',
+                  'Zaunite Chemist#EUW',
+                  'Noxian Vanguard#EUW',
+                  'Ionian Mystic#ME'
+                ];
+                const fullName = streamerMode
+                  ? (LORE_NAMES[index % LORE_NAMES.length])
+                  : (profile.riotId || profile.name);
 
                 return (
                   <article

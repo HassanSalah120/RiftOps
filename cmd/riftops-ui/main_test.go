@@ -455,7 +455,7 @@ func TestSaveProfileDefaultsMissingPatchline(t *testing.T) {
 	backendEngine = eng
 	defer func() { backendEngine = prev }()
 
-	body := bytes.NewBufferString(`{"name":"Kingof30 Mena","riotId":"Kingof30#KO3ME","region":"ME","loginUsername":"Kingof3oo"}`)
+	body := bytes.NewBufferString(`{"name":"Demo Profile","riotId":"DemoPlayer#EUW","region":"EUW","loginUsername":"demouser"}`)
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/save-profile", body)
 	saveProfile(recorder, req)
