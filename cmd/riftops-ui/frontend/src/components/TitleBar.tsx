@@ -7,6 +7,7 @@ declare global {
     riftopsMaximizeWindow?: () => void | Promise<void>;
     riftopsCloseWindow?: () => void;
     riftopsStartWindowDrag?: () => void;
+    riftopsStartWindowResize?: (edge: string) => void;
     riftopsIsWindowMaximized?: () => boolean | Promise<boolean>;
   }
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -253,6 +254,43 @@ func windowStartDrag() {
 	}
 }
 
+func windowStartResize(edge string) {
+	window, _ := currentWebView()
+	if window != nil {
+		window.Dispatch(func() {
+			hwnd := window.Window()
+			if hwnd != nil {
+				var ht uintptr
+				switch strings.ToLower(strings.TrimSpace(edge)) {
+				case "left", "w":
+					ht = 10 // HTLEFT
+				case "right", "e":
+					ht = 11 // HTRIGHT
+				case "top", "n":
+					ht = 12 // HTTOP
+				case "top-left", "nw":
+					ht = 13 // HTTOPLEFT
+				case "top-right", "ne":
+					ht = 14 // HTTOPRIGHT
+				case "bottom", "s":
+					ht = 15 // HTBOTTOM
+				case "bottom-left", "sw":
+					ht = 16 // HTBOTTOMLEFT
+				case "bottom-right", "se":
+					ht = 17 // HTBOTTOMRIGHT
+				default:
+					return
+				}
+				user32 := windows.NewLazySystemDLL("user32.dll")
+				releaseCapture := user32.NewProc("ReleaseCapture")
+				sendMessage := user32.NewProc("SendMessageW")
+				releaseCapture.Call()
+				sendMessage.Call(uintptr(hwnd), 0x00A1 /* WM_NCLBUTTONDOWN */, ht, 0)
+			}
+		})
+	}
+}
+
 func windowIsMaximized() bool {
 	window, _ := currentWebView()
 	if window != nil {
@@ -385,6 +423,8 @@ func safeOpenDashboard(url string) {
 			return
 		}
 
+		w.SetSize(1024, 700, webview2.HintMin)
+
 		w.Bind("riftopsMinimizeWindow", func() {
 			windowMinimize()
 		})
@@ -396,6 +436,9 @@ func safeOpenDashboard(url string) {
 		})
 		w.Bind("riftopsStartWindowDrag", func() {
 			windowStartDrag()
+		})
+		w.Bind("riftopsStartWindowResize", func(edge string) {
+			windowStartResize(edge)
 		})
 		w.Bind("riftopsIsWindowMaximized", func() bool {
 			return windowIsMaximized()

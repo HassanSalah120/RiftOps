@@ -762,6 +762,40 @@ func invalidateLockfile(lockfile *Lockfile) {
 	}
 }
 
+// NewTestLockfile creates an unauthenticated Lockfile pointing at a test server URL.
+func NewTestLockfile(serverURL string) *Lockfile {
+	return &Lockfile{
+		Name:          "LeagueClientUx",
+		PID:           1,
+		Port:          80,
+		Password:      "test",
+		Protocol:      "http",
+		BaseURL:       serverURL,
+		Source:        "league",
+		allowInsecure: true,
+	}
+}
+
+// SetLCULockfileForTest overrides the cached lockfile for testing.
+func SetLCULockfileForTest(lf *Lockfile) func() {
+	lockfileCacheMu.Lock()
+	prev := lockfileCached
+	prevChecked := lockfileCheckedAt
+	lockfileCached = lf
+	if lf != nil {
+		lockfileCheckedAt = time.Now().Add(time.Hour)
+	} else {
+		lockfileCheckedAt = time.Time{}
+	}
+	lockfileCacheMu.Unlock()
+	return func() {
+		lockfileCacheMu.Lock()
+		lockfileCached = prev
+		lockfileCheckedAt = prevChecked
+		lockfileCacheMu.Unlock()
+	}
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // LCU Data — fetched directly from the local LCU API.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -795,15 +829,24 @@ func (s *LCUSummoner) Name() string {
 	return "Unknown"
 }
 
+// LCULeagueWarnings contains decay and demotion warning thresholds from the LCU.
+type LCULeagueWarnings struct {
+	DaysUntilDecay                 int   `json:"daysUntilDecay"`
+	DemotionWarning                int   `json:"demotionWarning"`
+	DisplayDecayWarning            bool  `json:"displayDecayWarning"`
+	TimeUntilInactivityStatusChanges int64 `json:"timeUntilInactivityStatusChanges"`
+}
+
 // LCULeagueEntry is a single ranked entry from the LCU league endpoint.
 type LCULeagueEntry struct {
-	QueueType    string `json:"queueType"`
-	Tier         string `json:"tier"`
-	Rank         string `json:"rank"`
-	Division     string `json:"division,omitempty"`
-	LeaguePoints int    `json:"leaguePoints"`
-	Wins         int    `json:"wins"`
-	Losses       int    `json:"losses"`
+	QueueType    string             `json:"queueType"`
+	Tier         string             `json:"tier"`
+	Rank         string             `json:"rank"`
+	Division     string             `json:"division,omitempty"`
+	LeaguePoints int                `json:"leaguePoints"`
+	Wins         int                `json:"wins"`
+	Losses       int                `json:"losses"`
+	Warnings     *LCULeagueWarnings `json:"warnings,omitempty"`
 	MiniSeries   *struct {
 		Target   int    `json:"target"`
 		Progress string `json:"progress"`
@@ -1481,13 +1524,66 @@ func (lf *Lockfile) FetchLCULoot(ctx context.Context) ([]byte, error) {
 	return lf.DoRequest(ctx, "GET", "/lol-loot/v1/player-loot")
 }
 
+// LCUWallet represents the normalized wallet response.
+type LCUWallet struct {
+	BlueEssence   int `json:"blueEssence"`
+	RP            int `json:"rp"`
+	OrangeEssence int `json:"orangeEssence"`
+	MythicEssence int `json:"mythicEssence"`
+	IP            int `json:"ip"` // backward-compat with store plugin
+}
+
 // FetchLCUWallet returns the authoritative RP and blue-essence wallet. League
-// has exposed this through both login and store plugins across client versions.
+// has exposed this through loot, login, and store plugins across client versions.
 func (lf *Lockfile) FetchLCUWallet(ctx context.Context) ([]byte, error) {
+	lootBytes, lootErr := lf.DoRequest(ctx, "GET", "/lol-loot/v1/player-loot")
+	if lootErr == nil && len(lootBytes) > 2 {
+		var lootItems []struct {
+			LootID string `json:"lootId"`
+			Count  int    `json:"count"`
+		}
+		if err := json.Unmarshal(lootBytes, &lootItems); err == nil && len(lootItems) > 0 {
+			wallet := LCUWallet{}
+			hasCurrency := false
+			for _, item := range lootItems {
+				switch item.LootID {
+				case "CURRENCY_champion":
+					wallet.BlueEssence = item.Count
+					wallet.IP = item.Count
+					hasCurrency = true
+				case "CURRENCY_RP":
+					wallet.RP = item.Count
+					hasCurrency = true
+				case "CURRENCY_cosmetic":
+					wallet.OrangeEssence = item.Count
+					hasCurrency = true
+				case "CURRENCY_mythic":
+					wallet.MythicEssence = item.Count
+					hasCurrency = true
+				}
+			}
+			if hasCurrency {
+				return json.Marshal(wallet)
+			}
+		}
+	}
+
 	var lastErr error
 	for _, route := range []string{"/lol-login/v1/wallet", "/lol-store/v1/wallet"} {
 		body, err := lf.DoRequest(ctx, "GET", route)
 		if err == nil {
+			var raw struct {
+				RP int `json:"rp"`
+				IP int `json:"ip"`
+			}
+			if json.Unmarshal(body, &raw) == nil && (raw.RP > 0 || raw.IP > 0) {
+				wallet := LCUWallet{
+					BlueEssence: raw.IP,
+					IP:          raw.IP,
+					RP:          raw.RP,
+				}
+				return json.Marshal(wallet)
+			}
 			return body, nil
 		}
 		lastErr = err
@@ -1662,6 +1758,143 @@ func isTransientLCUError(err error) bool {
 		return false
 	}
 	return lcuErr.StatusCode == http.StatusTooManyRequests || lcuErr.StatusCode >= 500
+}
+
+// LCUHonorProfile represents the honor level and checkpoint status.
+type LCUHonorProfile struct {
+	HonorLevel    int  `json:"honorLevel"`
+	Checkpoint    int  `json:"checkpoint"`
+	RewardsLocked bool `json:"rewardsLocked"`
+}
+
+// FetchLCUHonor queries /lol-honor-v2/v1/profile and parses honor status.
+func (lf *Lockfile) FetchLCUHonor(ctx context.Context) (*LCUHonorProfile, error) {
+	body, err := lf.DoRequest(ctx, "GET", "/lol-honor-v2/v1/profile")
+	if err != nil {
+		return nil, err
+	}
+	var profile LCUHonorProfile
+	if err := json.Unmarshal(body, &profile); err != nil {
+		return nil, fmt.Errorf("decode honor profile: %w", err)
+	}
+	return &profile, nil
+}
+
+// ApexStanding represents an entry in an apex tier standings list.
+type ApexStanding struct {
+	LeaguePoints int `json:"leaguePoints"`
+	Position     int `json:"position"`
+	Wins         int `json:"wins"`
+	Losses       int `json:"losses"`
+}
+
+// ApexTierData describes the promotion threshold and ladder stats for an apex tier.
+type ApexTierData struct {
+	Tier        string `json:"tier"`
+	MinLP       int    `json:"minLp"`
+	CutoffLP    int    `json:"cutoffLp"`
+	LadderSize  int    `json:"ladderSize"`
+	MaxCapacity int    `json:"maxCapacity"`
+	HighestLP   int    `json:"highestLp"`
+}
+
+// ApexCutoffs bundles Grandmaster and Challenger promotion cutoffs and timer.
+type ApexCutoffs struct {
+	QueueType            string       `json:"queueType"`
+	NextApexUpdateMillis int64        `json:"nextApexUpdateMillis"`
+	Grandmaster          ApexTierData `json:"grandmaster"`
+	Challenger           ApexTierData `json:"challenger"`
+}
+
+func parseApexLeagueTier(body []byte, fallbackTier string, fallbackMinLP int) ApexTierData {
+	data := ApexTierData{
+		Tier:     fallbackTier,
+		MinLP:    fallbackMinLP,
+		CutoffLP: fallbackMinLP,
+	}
+	var raw struct {
+		Tier      string `json:"tier"`
+		Divisions []struct {
+			Tier             string `json:"tier"`
+			MinLpForApexTier int    `json:"minLpForApexTier"`
+			MaxLeagueSize    int    `json:"maxLeagueSize"`
+			Standings        []struct {
+				LeaguePoints int `json:"leaguePoints"`
+			} `json:"standings"`
+		} `json:"divisions"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return data
+	}
+	if raw.Tier != "" {
+		data.Tier = raw.Tier
+	}
+	if len(raw.Divisions) > 0 {
+		div := raw.Divisions[0]
+		if div.Tier != "" {
+			data.Tier = div.Tier
+		}
+		if div.MinLpForApexTier > 0 {
+			data.MinLP = div.MinLpForApexTier
+			data.CutoffLP = div.MinLpForApexTier
+		}
+		data.MaxCapacity = div.MaxLeagueSize
+		data.LadderSize = len(div.Standings)
+		if len(div.Standings) > 0 {
+			data.HighestLP = div.Standings[0].LeaguePoints
+			lowest := div.Standings[len(div.Standings)-1].LeaguePoints
+			if lowest > data.CutoffLP {
+				data.CutoffLP = lowest
+			}
+		}
+	}
+	return data
+}
+
+// FetchApexCutoffs fetches both Grandmaster and Challenger ladders to extract live promotion cutoffs.
+func (lf *Lockfile) FetchApexCutoffs(ctx context.Context, queueType string) (*ApexCutoffs, error) {
+	if queueType == "" {
+		queueType = "RANKED_SOLO_5x5"
+	}
+	gmPath := fmt.Sprintf("/lol-ranked/v1/apex-leagues/%s/GRANDMASTER", queueType)
+	chPath := fmt.Sprintf("/lol-ranked/v1/apex-leagues/%s/CHALLENGER", queueType)
+
+	gmBody, gmErr := lf.DoRequest(ctx, "GET", gmPath)
+	if gmErr != nil {
+		return nil, gmErr
+	}
+	chBody, chErr := lf.DoRequest(ctx, "GET", chPath)
+	if chErr != nil {
+		return nil, chErr
+	}
+
+	var updateTimer struct {
+		NextApexUpdateMillis int64 `json:"nextApexUpdateMillis"`
+	}
+	_ = json.Unmarshal(gmBody, &updateTimer)
+
+	result := &ApexCutoffs{
+		QueueType:            queueType,
+		NextApexUpdateMillis: updateTimer.NextApexUpdateMillis,
+		Grandmaster:          parseApexLeagueTier(gmBody, "GRANDMASTER", 200),
+		Challenger:           parseApexLeagueTier(chBody, "CHALLENGER", 500),
+	}
+	return result, nil
+}
+
+// FetchProfileBackground returns the current summoner's equipped backgroundSkinId.
+func (lf *Lockfile) FetchProfileBackground(ctx context.Context) (int, error) {
+	body, err := lf.DoRequest(ctx, "GET", "/lol-summoner/v1/current-summoner/summoner-profile")
+	if err != nil {
+		return 0, err
+	}
+	var res struct {
+		BackgroundSkinID int `json:"backgroundSkinId"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return 0, fmt.Errorf("decode summoner profile: %w", err)
+	}
+	return res.BackgroundSkinID, nil
 }
 
 // SetProfileBackground sets the player's loading screen background skin ID.

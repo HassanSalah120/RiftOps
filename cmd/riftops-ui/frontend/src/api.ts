@@ -78,6 +78,8 @@ export async function fetchSnapshot(): Promise<Snapshot> {
 
 export interface LaunchProfile {
   rank?: AccountRank;
+  currencies?: AccountCurrencies;
+  honor?: AccountHonor;
   id: string;
   name: string;
   accountLabel?: string;
@@ -106,6 +108,38 @@ export interface AccountRank {
   solo: QueueRank;
   flex: QueueRank;
   updatedAt: string;
+}
+
+export interface AccountCurrencies {
+  blueEssence: number;
+  rp: number;
+  orangeEssence: number;
+  mythicEssence: number;
+  updatedAt?: string;
+  [key: string]: any;
+}
+
+export interface AccountHonor {
+  honorLevel: number;
+  checkpoint: number;
+  rewardsLocked: boolean;
+  updatedAt?: string;
+}
+
+export interface ApexTierData {
+  tier: string;
+  minLp: number;
+  cutoffLp: number;
+  ladderSize: number;
+  maxCapacity: number;
+  highestLp: number;
+}
+
+export interface ApexCutoffs {
+  queueType: string;
+  nextApexUpdateMillis: number;
+  grandmaster: ApexTierData;
+  challenger: ApexTierData;
 }
 
 export interface ProfileSessionStatus {
@@ -643,6 +677,13 @@ export interface LCUSummoner {
   percentCompleteForNext: number;
 }
 
+export interface LCULeagueWarnings {
+  daysUntilDecay?: number;
+  demotionWarning?: number;
+  displayDecayWarning?: boolean;
+  timeUntilInactivityStatusChanges?: number;
+}
+
 export interface LCULeagueEntry {
   queueType: string;
   tier: string;
@@ -651,6 +692,7 @@ export interface LCULeagueEntry {
   leaguePoints: number;
   wins: number;
   losses: number;
+  warnings?: LCULeagueWarnings;
   miniSeries?: { target: number; progress: string; wins: number; losses: number };
 }
 
@@ -822,6 +864,35 @@ export function lcuSetAvailability(availability: string): Promise<{ ok: boolean 
   });
 }
 
+export function setAppearOffline(offline: boolean): Promise<{ ok: boolean }> {
+  return fetch('/api/lcu/appear-offline', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ offline }),
+  }).then(async (r) => {
+    if (!r.ok) throw new Error((await r.text()).trim() || 'Failed to update appear-offline');
+    return r.json().catch(() => ({ ok: true }));
+  });
+}
+
+export async function fetchApexCutoffs(queue = 'RANKED_SOLO_5x5'): Promise<ApexCutoffs> {
+  const res = await fetch(`/api/lcu/apex-cutoffs?queue=${encodeURIComponent(queue)}`);
+  if (!res.ok) throw new Error((await res.text()).trim() || 'Failed to fetch apex cutoffs');
+  return res.json();
+}
+
+export async function fetchLCUHonor(): Promise<AccountHonor> {
+  const res = await fetch('/api/lcu/honor');
+  if (!res.ok) throw new Error((await res.text()).trim() || 'Failed to fetch honor status');
+  return res.json();
+}
+
+export async function fetchCurrentProfileBackground(): Promise<{ backgroundSkinId: number }> {
+  const res = await fetch('/api/lcu/profile-background');
+  if (!res.ok) throw new Error((await res.text()).trim() || 'Failed to fetch profile background');
+  return res.json();
+}
+
 export function lcuDodge(): Promise<{ ok: boolean }> {
   return fetch('/api/lcu/dodge', { method: 'POST' }).then(async (r) => {
     if (!r.ok) throw new Error((await r.text()).trim() || 'Failed to dodge match');
@@ -848,7 +919,7 @@ export function fetchLCULoot(): Promise<any> {
   });
 }
 
-export function fetchLCUWallet(): Promise<Record<string, number>> {
+export function fetchLCUWallet(): Promise<AccountCurrencies & Record<string, number>> {
   return fetch('/api/lcu/wallet').then(async (response) => {
     if (!response.ok) throw new Error((await response.text()).trim() || 'League wallet is unavailable');
     return response.json();
@@ -1872,4 +1943,12 @@ export function fetchLCUGameDetail(gameId: number): Promise<any> {
     if (!r.ok) throw new Error('Failed to fetch game detail');
     return r.json();
   });
+}
+
+export function startWindowResize(edge: string): void {
+  if (typeof (window as any).riftopsStartWindowResize === 'function') {
+    (window as any).riftopsStartWindowResize(edge);
+    return;
+  }
+  fetch(`/api/window/resize?edge=${encodeURIComponent(edge)}`, { method: 'POST' }).catch(() => {});
 }

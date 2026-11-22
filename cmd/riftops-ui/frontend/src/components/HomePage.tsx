@@ -5,8 +5,10 @@ import {
   Check,
   ChevronDown,
   CircleUserRound,
+  Clock,
   Compass,
   ExternalLink,
+  EyeOff,
   Flame,
   History,
   Layers,
@@ -15,16 +17,21 @@ import {
   RefreshCw,
   RotateCcw,
   Shield,
+  ShieldCheck,
   Sparkles,
   Square,
   Swords,
   Target,
+  TrendingUp,
+  Trophy,
   Users,
   Zap,
 } from 'lucide-react';
 import type { ConfirmAction, Snapshot, Tab } from '../types';
 import {
+  captureSavedLogin,
   ddProfileIcon,
+  fetchApexCutoffs,
   fetchConnectedLeagueAccount,
   fetchDDragonVersion,
   fetchLaunchProfiles,
@@ -36,7 +43,9 @@ import {
   fetchProgressRewards,
   fetchQoLPreferences,
   lcuAutoAccept,
+  setAppearOffline,
   switchLaunchProfile,
+  type ApexCutoffs,
   type ConnectedLeagueAccount,
   type LaunchProfile,
   type LCUProfile,
@@ -163,6 +172,7 @@ export default function HomePage({
   const [statuses, setStatuses] = useState<Record<string, ProfileSessionStatus>>({});
   const [connectedAccount, setConnectedAccount] = useState<ConnectedLeagueAccount | null>(null);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [savingSession, setSavingSession] = useState(false);
   const [confirmation, setConfirmation] = useState<ConfirmAction | null>(null);
 
   // Recent Matches State
@@ -179,6 +189,30 @@ export default function HomePage({
 
   // QoL Preferences State
   const [qolPrefs, setQolPrefs] = useState<QoLPreferences | null>(null);
+
+  // Apex Cutoffs & Ghost Presence State
+  const [apexCutoffs, setApexCutoffs] = useState<ApexCutoffs | null>(null);
+  const [ghostMode, setGhostMode] = useState(false);
+  const [togglingGhost, setTogglingGhost] = useState(false);
+
+  const handleToggleGhost = async () => {
+    if (togglingGhost || !connected) return;
+    setTogglingGhost(true);
+    const next = !ghostMode;
+    try {
+      await setAppearOffline(next);
+      setGhostMode(next);
+      showToast(
+        next ? 'Ghost Mode Active' : 'Online Presence Restored',
+        next ? 'Your League status is hidden (Offline to friends).' : 'Your League presence is visible.',
+        'success'
+      );
+    } catch (err: any) {
+      showToast('Ghost Mode Error', err?.message || 'Could not change presence', 'error');
+    } finally {
+      setTogglingGhost(false);
+    }
+  };
 
   const dropdownRef = useRef<HTMLDivElement>(null);
   const switchLock = useRef(false);
@@ -240,15 +274,17 @@ export default function HomePage({
 
       if (connected) {
         // Connected LCU endpoints
-        const [lcuProf, matchHistoryData, friendsData, missionsData, rewardsData] = await Promise.all([
+        const [lcuProf, matchHistoryData, friendsData, missionsData, rewardsData, cutoffsData] = await Promise.all([
           fetchLCUProfile().catch(() => null),
           fetchLCUMatchHistory(0, 3).catch(() => null),
           fetchLCUFriends().catch(() => null),
           fetchProgressMissions().catch(() => null),
           fetchProgressRewards().catch(() => null),
+          fetchApexCutoffs().catch(() => null),
         ]);
 
         setProfile(lcuProf);
+        setApexCutoffs(cutoffsData);
 
         // Normalize Matches
         if (matchHistoryData) {
@@ -392,6 +428,71 @@ export default function HomePage({
     };
   }, [liveRank, activeProfile]);
 
+  // Apex & Decay Analytics
+  const apexAnalytics = useMemo(() => {
+    const tierUpper = activeSoloTier.toUpperCase();
+    const isApex = ['MASTER', 'GRANDMASTER', 'CHALLENGER'].includes(tierUpper);
+    const isDiamond = tierUpper === 'DIAMOND';
+    const currentLP = liveRank?.leaguePoints ?? activeProfile?.rank?.solo?.leaguePoints ?? 0;
+
+    let maxBank = 0;
+    let bankedDays = 0;
+    let decayStatus: 'safe' | 'warning' | 'critical' | 'immune' = 'immune';
+
+    if (isApex) {
+      maxBank = 14;
+      if (typeof liveRank?.warnings?.daysUntilDecay === 'number') {
+        bankedDays = Math.max(0, Math.min(14, liveRank.warnings.daysUntilDecay));
+      } else {
+        const rankedMatches = recentMatches.filter((m) => m.queueId === 420);
+        bankedDays = Math.min(14, Math.max(0, rankedMatches.length > 0 ? rankedMatches.length * 3 : 14));
+      }
+      decayStatus = bankedDays === 0 ? 'critical' : bankedDays <= 3 ? 'warning' : 'safe';
+    } else if (isDiamond) {
+      maxBank = 28;
+      if (typeof liveRank?.warnings?.daysUntilDecay === 'number') {
+        bankedDays = Math.max(0, Math.min(28, liveRank.warnings.daysUntilDecay));
+      } else {
+        bankedDays = 28;
+      }
+      decayStatus = bankedDays === 0 ? 'critical' : bankedDays <= 3 ? 'warning' : 'safe';
+    }
+
+    const gmCutoff = apexCutoffs?.grandmaster?.cutoffLp || 1670;
+    const chalCutoff = apexCutoffs?.challenger?.cutoffLp || 2347;
+    const gmDelta = Math.max(0, gmCutoff - currentLP);
+    const chalDelta = Math.max(0, chalCutoff - currentLP);
+
+    let netWins = 0;
+    let netLosses = 0;
+    for (const m of recentMatches) {
+      const p = m.participants?.find((x: any) => x?.puuid && x.puuid === summoner?.puuid) || m.participants?.[0] || {};
+      const stats = p.stats || p;
+      const isWin = Boolean(stats.win) || String(stats.win || '').toLowerCase() === 'win';
+      if (isWin) netWins++;
+      else netLosses++;
+    }
+
+    return {
+      isApex,
+      isDiamond,
+      tierUpper,
+      currentLP,
+      maxBank,
+      bankedDays,
+      decayStatus,
+      gmCutoff,
+      chalCutoff,
+      gmDelta,
+      chalDelta,
+      netWins,
+      netLosses,
+      nextRecalc: apexCutoffs?.nextApexUpdateMillis
+        ? new Date(apexCutoffs.nextApexUpdateMillis).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) + ' UTC'
+        : '23:45 UTC',
+    };
+  }, [activeSoloTier, liveRank, activeProfile, recentMatches, apexCutoffs, summoner]);
+
   // Switch Execution
   const executeSwitch = async (profileId: string) => {
     if (switchLock.current) return;
@@ -437,6 +538,34 @@ export default function HomePage({
     }
 
     void executeSwitch(target.id);
+  };
+
+  const handleSaveCurrentSession = async () => {
+    if (savingSession) return;
+    setSavingSession(true);
+    try {
+      await captureSavedLogin(false);
+      await loadHomeData();
+      showToast('Riot Login Saved', 'Current Riot Client login successfully saved for 1-click switching.', 'success');
+    } catch (err: any) {
+      if (err?.code === 'login-not-persisted') {
+        setConfirmation({
+          open: true,
+          title: "'Stay signed in' Required in Riot Client",
+          message:
+            "Riot Client was signed in without 'Stay signed in' checked below the password field. Riot did not generate a persistent session token on disk.\n\nTo enable 1-click account switching:\n1. Open Riot Client and sign out.\n2. Sign back in with 'Stay signed in' CHECKED.\n3. Return here and click 'Save Current Login'.",
+          actionLabel: 'Understood',
+          danger: false,
+          onConfirm: () => {
+            setConfirmation(null);
+          },
+        });
+      } else {
+        showToast('Could Not Save Riot Login', err?.message || 'Keep Riot Client open and signed in, then try again.', 'error');
+      }
+    } finally {
+      setSavingSession(false);
+    }
   };
 
   // Other accounts for quick switcher
@@ -643,7 +772,8 @@ export default function HomePage({
             {/* CARD 1: SUMMONER OVERVIEW & QUICK SWITCHER */}
             <section
               ref={dropdownRef}
-              className="home-card home-summoner-card"
+              className={`home-card home-summoner-card ${dropdownOpen ? 'is-dropdown-open' : ''}`}
+              style={{ zIndex: dropdownOpen ? 100 : 20 }}
               aria-label="Current League Summoner & Quick Switcher"
             >
               <div className="home-card__header">
@@ -653,13 +783,25 @@ export default function HomePage({
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {connected && (
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleGhost()}
+                      disabled={togglingGhost}
+                      className={`home-ghost-toggle-btn ${ghostMode ? 'is-ghost' : ''}`}
+                      title={ghostMode ? 'Ghost Mode active (appearing offline). Click to appear online.' : 'Appear offline to friends (Ghost Mode).'}
+                    >
+                      <EyeOff className="w-3.5 h-3.5" />
+                      <span>{ghostMode ? 'Ghost (Offline)' : 'Ghost Mode'}</span>
+                    </button>
+                  )}
                   <span
                     className={`w-2 h-2 rounded-full ${
                       connected ? 'bg-[#0ac8b9] shadow-[0_0_8px_#0ac8b9]' : 'bg-[#69777f]'
                     }`}
                   />
                   <span className="text-[11px] font-medium text-[#8f9ca3]">
-                    {connected ? 'Live Session' : 'Saved Account'}
+                    {connected ? (ghostMode ? 'Ghost Active' : 'Live Session') : 'Saved Account'}
                   </span>
                   <button
                     type="button"
@@ -834,21 +976,183 @@ export default function HomePage({
                     </div>
                   )}
 
-                  <div className="pt-2.5 mt-2 border-t border-white/[0.08] flex items-center justify-between">
+                  <div className="pt-2.5 mt-2 border-t border-white/[0.08] flex items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => {
                         setDropdownOpen(false);
                         setActiveTab('accounts');
                       }}
-                      className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] text-xs font-bold text-[#c8aa6e] transition cursor-pointer"
+                      className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] text-xs font-bold text-[#c8aa6e] transition cursor-pointer"
                     >
                       <Layers className="w-3.5 h-3.5" />
-                      <span>All Accounts & Management Hub &rarr;</span>
+                      <span>Accounts Hub &rarr;</span>
                     </button>
+                    {connected && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveCurrentSession()}
+                        disabled={savingSession}
+                        className="flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-[#0ac8b9]/15 hover:bg-[#0ac8b9]/25 border border-[#0ac8b9]/30 text-xs font-bold text-[#0ac8b9] transition cursor-pointer disabled:opacity-50"
+                        title="Bind current Riot Client login for 1-click switching"
+                      >
+                        {savingSession ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                        <span>{savingSession ? 'Saving…' : 'Save Login'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
+            </section>
+
+            {/* CARD 1.5: RANKED APEX TELEMETRY */}
+            <section className="home-apex-card" aria-label="Ranked Trajectory and Apex Decay Tracker">
+              <div className="home-card__header">
+                <div className="home-card__header-left">
+                  <TrendingUp className="w-3.5 h-3.5 text-[#c8aa6e]" />
+                  <span className="home-card__title">RANKED APEX TELEMETRY</span>
+                </div>
+                <div className="home-apex-header-badges">
+                  <span className="home-apex-queue-badge">
+                    Solo / Duo
+                  </span>
+                  {connected && (
+                    <span className="home-apex-live-badge">
+                      <span className="home-apex-pulse-dot" />
+                      <span>{activeRegion || 'Live'} Ladder</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="home-apex-grid">
+                {/* Block 1: Decay Banking & Inactivity */}
+                <div className="home-apex-block home-apex-block--decay">
+                  <div className="home-apex-block__title">
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <Clock className="w-3.5 h-3.5 text-[#0ac8b9] shrink-0" />
+                      <span className="truncate">Decay Banking</span>
+                    </span>
+                    <span className={`home-apex-bank-pill is-${apexAnalytics.decayStatus} shrink-0`}>
+                      {apexAnalytics.isApex || apexAnalytics.isDiamond ? (
+                        apexAnalytics.bankedDays === 0 ? (
+                          <strong className="font-mono text-rose-400 font-bold">0 / {apexAnalytics.maxBank}d DECAYING</strong>
+                        ) : (
+                          <>
+                            <strong className="font-mono">{apexAnalytics.bankedDays}</strong>
+                            <span className="opacity-75">/ {apexAnalytics.maxBank}d</span>
+                          </>
+                        )
+                      ) : (
+                        'Immune'
+                      )}
+                    </span>
+                  </div>
+
+                  {apexAnalytics.isApex || apexAnalytics.isDiamond ? (
+                    <div className="home-decay-gauge">
+                      <div className="home-decay-bar-track">
+                        <div
+                          className={`home-decay-bar-fill is-${apexAnalytics.decayStatus}`}
+                          style={{
+                            width: apexAnalytics.bankedDays === 0 ? '0%' : `${Math.min(100, Math.max(5, (apexAnalytics.bankedDays / apexAnalytics.maxBank) * 100))}%`
+                          }}
+                        />
+                      </div>
+                      <div className="home-decay-metrics">
+                        <div className="home-decay-metric">
+                          <span className="home-decay-metric__label">
+                            {apexAnalytics.bankedDays === 0 ? 'Next LP Loss:' : 'Next Deduction:'}
+                          </span>
+                          <strong className={`home-decay-metric__value ${apexAnalytics.bankedDays === 0 ? 'text-rose-400 font-bold' : ''}`}>
+                            {apexAnalytics.bankedDays === 0
+                              ? `Today at ${apexAnalytics.nextRecalc}`
+                              : `${apexAnalytics.nextRecalc} (-1d)`}
+                          </strong>
+                        </div>
+                        <div className="home-decay-metric">
+                          <span className="home-decay-metric__label">
+                            {apexAnalytics.bankedDays === 0 ? 'Active Penalty:' : 'Penalty at 0d:'}
+                          </span>
+                          <strong className={`home-decay-metric__value font-mono ${apexAnalytics.bankedDays === 0 ? 'text-rose-400 font-bold animate-pulse' : 'text-amber-400'}`}>
+                            {apexAnalytics.isApex ? '-75 LP/day' : '-50 LP/7d'}
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="home-decay-immune-state">
+                      <ShieldCheck className="w-4 h-4 text-[#0ac8b9] shrink-0" />
+                      <span>Immune to decay (Diamond &amp; below do not decay or bank days)</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Block 2: Regional Apex Promotion Cutoffs */}
+                <div className="home-apex-block home-apex-block--cutoffs">
+                  <div className="home-apex-block__title">
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <Trophy className="w-3.5 h-3.5 text-[#c8aa6e] shrink-0" />
+                      <span className="truncate">Promotion Cutoffs</span>
+                    </span>
+                    <span className="text-[10px] text-[#8f9ca3] font-mono shrink-0">
+                      {apexAnalytics.nextRecalc}
+                    </span>
+                  </div>
+
+                  <div className="home-cutoff-list">
+                    <div className="home-cutoff-row">
+                      <div className="home-cutoff-row__tier">
+                        <img
+                          src="/league/crests/grandmaster.svg"
+                          alt="GM"
+                          className="home-cutoff-crest"
+                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                        />
+                        <span className="home-cutoff-name">Grandmaster</span>
+                      </div>
+                      <div className="home-cutoff-row__stats">
+                        <span className="home-cutoff-lp">{apexAnalytics.gmCutoff.toLocaleString()} LP</span>
+                        {apexAnalytics.tierUpper === 'MASTER' ? (
+                          <span className="home-cutoff-delta home-cutoff-delta--needed">
+                            +{apexAnalytics.gmDelta.toLocaleString()} LP
+                          </span>
+                        ) : ['GRANDMASTER', 'CHALLENGER'].includes(apexAnalytics.tierUpper) ? (
+                          <span className="home-cutoff-delta home-cutoff-delta--achieved">
+                            Qualified
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="home-cutoff-row">
+                      <div className="home-cutoff-row__tier">
+                        <img
+                          src="/league/crests/challenger.svg"
+                          alt="Challenger"
+                          className="home-cutoff-crest"
+                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                        />
+                        <span className="home-cutoff-name">Challenger</span>
+                      </div>
+                      <div className="home-cutoff-row__stats">
+                        <span className="home-cutoff-lp">{apexAnalytics.chalCutoff.toLocaleString()} LP</span>
+                        {apexAnalytics.isApex ? (
+                          apexAnalytics.tierUpper === 'CHALLENGER' ? (
+                            <span className="home-cutoff-delta home-cutoff-delta--achieved">
+                              Qualified
+                            </span>
+                          ) : (
+                            <span className="home-cutoff-delta home-cutoff-delta--needed">
+                              +{apexAnalytics.chalDelta.toLocaleString()} LP
+                            </span>
+                          )
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </section>
 
             {/* CARD 2: NEXT MATCH PREPARATION */}

@@ -592,13 +592,18 @@ func sseHandler(w http.ResponseWriter, r *http.Request) {
 func getProfiles(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	refreshAccountRank(ctx, riotclient.GetLCULockfile(), featureData, riotclient.CurrentRiotAccountSession)
+	refreshAccountMetadata(ctx, riotclient.GetLCULockfile(), featureData, riotclient.CurrentRiotAccountSession)
 	var ranks map[string]featurestore.AccountRank
+	var currencies map[string]featurestore.AccountCurrencies
+	var honors map[string]featurestore.AccountHonor
 	if featureData != nil {
-		ranks = featureData.Snapshot().AccountRanks
+		snap := featureData.Snapshot()
+		ranks = snap.AccountRanks
+		currencies = snap.AccountCurrencies
+		honors = snap.AccountHonor
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(profilesWithRanks(backendEngine.LaunchProfiles(), ranks))
+	_ = json.NewEncoder(w).Encode(profilesWithMetadata(backendEngine.LaunchProfiles(), ranks, currencies, honors))
 }
 
 func getProfileSessionStatuses(w http.ResponseWriter, r *http.Request) {
@@ -909,7 +914,7 @@ func saveProfile(w http.ResponseWriter, r *http.Request) {
 		profile.LeagueLocale = settings.DefaultLeagueLocale
 	}
 	if err := backendEngine.SaveLaunchProfile(profile); err != nil {
-		httpError(w, "Failed to save profile", http.StatusInternalServerError)
+		httpError(w, err.Error(), http.StatusBadRequest)
 		slog.Error("saveProfile", "error", err)
 		return
 	}
@@ -1564,6 +1569,27 @@ func windowCloseHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	windowClose()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func windowResizeHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		httpError(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	edge := r.URL.Query().Get("edge")
+	if edge == "" {
+		var body struct {
+			Edge string `json:"edge"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		edge = body.Edge
+	}
+	if edge == "" {
+		httpError(w, "edge parameter required", http.StatusBadRequest)
+		return
+	}
+	windowStartResize(edge)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -2499,6 +2525,48 @@ func lcuWalletHandler(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
+func lcuHonorHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		httpError(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	lf := riotclient.GetLCULockfile()
+	if lf == nil {
+		httpError(w, "LCU not connected", http.StatusServiceUnavailable)
+		return
+	}
+	honor, err := lf.FetchLCUHonor(r.Context())
+	if err != nil {
+		httpError(w, "Failed to fetch honor status", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(honor)
+}
+
+func lcuApexCutoffsHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		httpError(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	lf := riotclient.GetLCULockfile()
+	if lf == nil {
+		httpError(w, "LCU not connected", http.StatusServiceUnavailable)
+		return
+	}
+	queueType := r.URL.Query().Get("queue")
+	if queueType == "" {
+		queueType = "RANKED_SOLO_5x5"
+	}
+	cutoffs, err := lf.FetchApexCutoffs(r.Context(), queueType)
+	if err != nil {
+		httpError(w, "Failed to fetch apex cutoffs", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(cutoffs)
+}
+
 func lcuLootRecipesHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		httpError(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -2660,32 +2728,44 @@ func lcuStatusMessageHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func lcuProfileBackgroundHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		httpError(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	lf := riotclient.GetLCULockfile()
 	if lf == nil {
 		httpError(w, "LCU not connected", http.StatusServiceUnavailable)
 		return
 	}
-	var body struct {
-		SkinID int `json:"skinId"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		httpError(w, "Invalid request body", http.StatusBadRequest)
+	switch r.Method {
+	case http.MethodGet:
+		skinID, err := lf.FetchProfileBackground(r.Context())
+		if err != nil {
+			httpError(w, "Failed to fetch background skin", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]int{"backgroundSkinId": skinID})
+		return
+	case http.MethodPost:
+		var body struct {
+			SkinID int `json:"skinId"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			httpError(w, "Invalid request body", http.StatusBadRequest)
+			return
+		}
+		if body.SkinID <= 0 {
+			httpError(w, "Choose a valid skin", http.StatusBadRequest)
+			return
+		}
+		if err := lf.SetProfileBackground(r.Context(), body.SkinID); err != nil {
+			httpError(w, "Failed to set background", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+		return
+	default:
+		httpError(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if body.SkinID <= 0 {
-		httpError(w, "Choose a valid skin", http.StatusBadRequest)
-		return
-	}
-	if err := lf.SetProfileBackground(r.Context(), body.SkinID); err != nil {
-		httpError(w, "Failed to set background", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 }
 
 func lcuProfileIconHandler(w http.ResponseWriter, r *http.Request) {

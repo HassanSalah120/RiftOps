@@ -28,6 +28,7 @@ import {
   applyLCUProfileRegalia,
   applyProfilePreset,
   deleteProfilePreset,
+  fetchCurrentProfileBackground,
   fetchProfilePresets,
   previewProfilePreset,
   saveProfilePreset,
@@ -59,6 +60,7 @@ export default function ProfileStudio({ remoteClient: _remoteClient = false }: {
   const [skins, setSkins] = useState<CatalogueEntry[]>([]);
   const [selectedChampion, setSelectedChampion] = useState(0);
   const [selectedSkin, setSelectedSkin] = useState(0);
+  const [currentBackgroundSkinId, setCurrentBackgroundSkinId] = useState(0);
   const [catalogueLoading, setCatalogueLoading] = useState(false);
   const [catalogueError, setCatalogueError] = useState('');
   const [profileIcons, setProfileIcons] = useState<DDProfileIcon[]>([]);
@@ -163,6 +165,9 @@ export default function ProfileStudio({ remoteClient: _remoteClient = false }: {
 
   useEffect(() => {
     if (!connected) { setRegalia(null); return; }
+    void fetchCurrentProfileBackground().then((res) => {
+      if (res?.backgroundSkinId) setCurrentBackgroundSkinId(res.backgroundSkinId);
+    }).catch(() => {});
     void fetchLCUProfileRegalia().then((next) => {
       setRegalia(next);
       const current = next.current || {};
@@ -222,6 +227,7 @@ export default function ProfileStudio({ remoteClient: _remoteClient = false }: {
     setFeedback({ tone: 'working', message: background ? 'Applying profile background…' : 'Applying profile icon…' });
     try {
       await postJSON(background ? '/api/lcu/profile-background' : '/api/lcu/profile-icon', background ? { skinId: selectedSkin } : { iconId: selectedIcon });
+      if (background) setCurrentBackgroundSkinId(selectedSkin);
       await refresh();
       setFeedback({ tone: 'success', message: background ? `${selectedBackground?.name || 'Background'} applied.` : `${selectedIconEntry?.name || 'Profile icon'} applied.` });
     } catch (reason: any) {
@@ -733,7 +739,7 @@ export default function ProfileStudio({ remoteClient: _remoteClient = false }: {
         <ContextPanel
           eyebrow="LIVE IDENTITY PREVIEW"
           title={selectedBackground?.name || (selectedIconEntry?.name ?? 'Summoner Card')}
-          description="Composite preview of how your summoner card, background artwork, regalia and title appear to others."
+          description={currentBackgroundSkinId > 0 && tool === 'background' ? `Currently equipped skin ID: ${currentBackgroundSkinId}. Composite preview of your background.` : "Composite preview of how your summoner card, background artwork, regalia and title appear to others."}
           footer={(
             <>
               <ActionFeedback state={feedback} />

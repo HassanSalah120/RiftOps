@@ -18,6 +18,23 @@ type AccountRank struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+// AccountCurrencies holds cached wallet balances for an account.
+type AccountCurrencies struct {
+	BlueEssence   int       `json:"blueEssence"`
+	RP            int       `json:"rp"`
+	OrangeEssence int       `json:"orangeEssence"`
+	MythicEssence int       `json:"mythicEssence"`
+	UpdatedAt     time.Time `json:"updatedAt"`
+}
+
+// AccountHonor holds cached Honor status for an account.
+type AccountHonor struct {
+	HonorLevel    int       `json:"honorLevel"`
+	Checkpoint    int       `json:"checkpoint"`
+	RewardsLocked bool      `json:"rewardsLocked"`
+	UpdatedAt     time.Time `json:"updatedAt"`
+}
+
 // RankKey separates accounts and servers without persisting account names.
 func RankKey(riotID, region string) string {
 	return AccountKey("rank\x00" + strings.ToLower(strings.TrimSpace(riotID)) + "\x00" + strings.ToUpper(strings.TrimSpace(region)))

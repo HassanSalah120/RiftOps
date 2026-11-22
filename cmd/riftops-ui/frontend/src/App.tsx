@@ -7,6 +7,7 @@ import Sidebar from './components/Sidebar';
 import CommandPalette from './components/CommandPalette';
 import WorkspaceHeader from './components/WorkspaceHeader';
 import TitleBar from './components/TitleBar';
+import WindowResizeHandles from './components/WindowResizeHandles';
 import * as api from './api';
 import ConfirmModal from './components/ConfirmModal';
 import UpdateDialog from './components/UpdateDialog';
@@ -512,6 +513,7 @@ export default function App() {
     };
     return (
       <div className="riftops-window flex flex-col h-screen bg-base text-text overflow-hidden">
+        <WindowResizeHandles remoteClient={false} />
         <TitleBar />
         <FirstRunSetup
           key={preferencesReady ? 'loaded' : 'loading'}
@@ -531,6 +533,7 @@ export default function App() {
 
   return (
     <div className={`riftops-window flex flex-col h-screen bg-base text-text overflow-hidden ${compactMode ? 'is-compact' : ''}`} data-live={isLive ? 'true' : 'false'} data-phase={snapshot.Phase || 'idle'} data-remote={remoteClient ? 'true' : 'false'}>
+      <WindowResizeHandles remoteClient={remoteClient} />
       <TitleBar remoteClient={remoteClient} phase={leagueStatus} isLive={isLive} />
       <div className="riftops-shell flex flex-1 min-h-0 overflow-hidden">
         <a

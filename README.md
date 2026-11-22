@@ -27,7 +27,7 @@
 
 <div align="center">
   <img src="assets/screenshots/command-center.png" alt="RiftOps Command Center" width="100%" style="border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.7);" />
-  <p><em>Command Center: Real-time summoner rank and LP telemetry, 1-click Riot title launchpad, instant Presence Shield, and DPAPI-encrypted account switching.</em></p>
+  <p><em>Command Center: Real-time summoner rank and LP telemetry, Ranked Apex Telemetry with decay banking and regional GM/Challenger cutoffs, 1-click Riot title launchpad, instant Presence Shield, and DPAPI-encrypted account switching.</em></p>
 </div>
 
 ---
@@ -35,6 +35,8 @@
 ## ⚡ Highlights at a Glance
 
 - 🛡️ **100% Ban-Safe & Memory-Free**: Operates exclusively via Riot's official League Client API (LCU) and Game Client Data API (`127.0.0.1:2999`). Zero DLL injection, zero hooking, and zero Pengu Loader.
+- 👑 **Ranked Apex & Decay Telemetry**: Live regional Master/GM/Challenger cutoff tracking with official crests, inactivity decay banking (14d/28d), penalty projections, and daily recalculation sync.
+- 🗃️ **Hextech Accounts Hub**: Dedicated multi-account portfolio with authentic in-game currency balances (BE, RP, OE, ME), single-line status cards, full-width responsive grid, and quick tier filtering.
 - 🚀 **Multi-Game Launchpad**: One-click launcher for League of Legends, VALORANT, Legends of Runeterra, 2XKO, and the Riot Client.
 - 🎭 **Native Streamer & Privacy Mode**: One toggle anonymizes summoner names, profile IDs, and friend identities with lore-friendly aliases across all screens.
 - 💎 **Cosmetic Vault**: Explore and filter all 1,940+ skins with real ownership indicators, splash art, chromas, and craftable loot shards.
@@ -44,6 +46,7 @@
 - 🤖 **Grind Mode Automation**: Explicit session-only Full Auto, queue diagnostics, restriction warnings, auto-accept, auto-return to lobby, and auto-honor workflows.
 - 🧭 **Expanded LCU Tools**: Champion swaps, matchmaking diagnostics, custom sessions, friend spectating, chat privacy, and capability-gated safety controls.
 - 📱 **Zero-Cloud Phone Companion**: Pair any phone on your local Wi-Fi with a 5-minute single-use QR code to accept queues and manage champion select remotely.
+- 🪟 **Frameless Responsive Window**: Native 8-edge hit-testing and dragging handles on borderless Windows desktop host for smooth, seamless resizing.
 
 ---
 
@@ -155,18 +158,18 @@ Fast, lightweight friend directory with built-in Streamer Mode and bulk lobby in
 
 ---
 
-### 9. Application Settings & Encrypted Account Switcher
-Granular workspace control, Riot Client executable auto-detection, and DPAPI-secured session storage.
+### 9. Hextech Accounts Hub & Multi-Account Switcher
+Full-width portfolio dashboard with authentic League of Legends currency balances, hero rank regalia, and DPAPI-secured 1-click account switching.
 
 <div align="center">
-  <img src="assets/screenshots/settings-cockpit.png" alt="Settings Cockpit" width="100%" style="border-radius: 8px;" />
+  <img src="assets/screenshots/account-ranks.png" alt="Hextech Accounts Hub" width="100%" style="border-radius: 8px;" />
 </div>
 
+- **Multi-Account Hextech Portfolio**: Aggregate wallet displaying total spendable Blue Essence, Riot Points, Orange Essence, and Mythic Essence with official in-game currency icons.
+- **Full-Width Responsive Cards**: Centered rank wings, honor level badges, login availability countdowns, and per-account currency breakdowns with zero horizontal clutter.
 - **One-Click Account Switching**: Save remembered Riot logins to named launch profiles. Swap accounts without typing passwords.
-- **Account Ranks**: See Solo/Duo and Flex rank, division, LP, and last-checked date beside each account. Open League on each account to load ranks; cached values remain visible offline.
-- **Remembered Login Preservation**: Ordinary launches keep newer Riot session files. Switching and Stop preserve settled state, and incomplete saves offer a confirmed Close Riot & save action. Stay signed in and Riot's separate Remember this app option are still required; local retention does not extend Riot's authentication or device-trust expiry.
+- **Granular Sorting & Filtering**: Filter accounts by rank tier (All Tiers, Master, Emerald, Unranked) or region, and sort by highest rank or newest.
 - **Operating System Protection**: Sessions are encrypted with **Windows DPAPI** on Windows and the **macOS Keychain** on macOS. RiftOps never stores plaintext passwords.
-- **Auto-Detection**: Scans the Windows Registry and macOS `/Applications` to automatically locate Riot Client and League executables on any drive.
 
 ---
 

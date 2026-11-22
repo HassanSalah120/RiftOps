@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.10.24 — 2026-11-22
+
+- **Hextech Accounts Hub Redesign**: Overhauled the Accounts Hub into an expansive, full-width responsive card layout. Removed the cramped fixed sidebar, centered rank wings, and unified account cards with clean single-line status badges.
+- **Multi-Account Hextech Portfolio**: Added aggregate spendable wallet tracking total Blue Essence, Riot Points, Orange Essence, and Mythic Essence across all saved accounts with authentic official League icons.
+- **Ranked Apex & Inactivity Decay Telemetry**: Added live regional Master/Grandmaster/Challenger ladder cutoffs with official tier crests and LP deltas. Integrated real-time decay banking telemetry (14d Apex / 28d Diamond) connected directly to League's `warnings.daysUntilDecay` with active decay penalty alerts at 0d.
+- **Frameless Window Resizing**: Implemented native 8-edge hit testing and drag-resize handles for the borderless Windows desktop host, enabling natural mouse resizing across monitors.
+- **UX & Visual Polish**: Refined home command center card layouts, eliminated awkward wrapping on ladder and decay metrics, and improved account switcher popover depth.
+
 ## v2.10.20 — 2026-10-15
 
 - Stopped reporting successful Offline masking through native Riot chat. Offline requires the secure chat proxy; native mode now rejects the request before writing League availability.

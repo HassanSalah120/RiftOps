@@ -109,6 +109,8 @@ type Data struct {
 	ItemSetSnapshots   map[string][]ItemSetSnapshot      `json:"itemSetSnapshots"`
 	BatchReceipts      []BatchReceipt                    `json:"batchReceipts"`
 	AccountRanks       map[string]AccountRank            `json:"accountRanks"`
+	AccountCurrencies  map[string]AccountCurrencies      `json:"accountCurrencies"`
+	AccountHonor       map[string]AccountHonor           `json:"accountHonor"`
 }
 
 func defaultData() Data {
@@ -121,6 +123,8 @@ func defaultData() Data {
 		LobbyPresets:       []LobbyPreset{},
 		BatchReceipts:      []BatchReceipt{},
 		AccountRanks:       make(map[string]AccountRank),
+		AccountCurrencies:  make(map[string]AccountCurrencies),
+		AccountHonor:       make(map[string]AccountHonor),
 	}
 }
 
@@ -178,6 +182,12 @@ func (s *Store) load() error {
 	}
 	if decoded.AccountRanks == nil {
 		decoded.AccountRanks = make(map[string]AccountRank)
+	}
+	if decoded.AccountCurrencies == nil {
+		decoded.AccountCurrencies = make(map[string]AccountCurrencies)
+	}
+	if decoded.AccountHonor == nil {
+		decoded.AccountHonor = make(map[string]AccountHonor)
 	}
 	s.data = decoded
 	return nil

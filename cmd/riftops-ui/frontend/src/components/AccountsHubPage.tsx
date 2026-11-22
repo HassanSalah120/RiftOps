@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   Check,
   Copy,
   Download,
@@ -9,12 +10,12 @@ import {
   LayoutGrid,
   List,
   Loader2,
-  Lock,
   MoreVertical,
   Plus,
   RefreshCw,
   Search,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   UserCheck,
@@ -22,6 +23,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  captureSavedLogin,
   deleteLaunchProfile,
   exportLaunchProfiles,
   fetchConnectedLeagueAccount,
@@ -165,10 +167,11 @@ export default function AccountsHubPage({
   const [statuses, setStatuses] = useState<Record<string, ProfileSessionStatus>>({});
   const [loading, setLoading] = useState(true);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [savingSession, setSavingSession] = useState(false);
   const [selectedTierFilter, setSelectedTierFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRegion, setSelectedRegion] = useState('all');
-  const [sortBy, setSortBy] = useState<'rank-desc' | 'rank-asc' | 'lp' | 'name'>('rank-desc');
+  const [sortBy, setSortBy] = useState<'rank-desc' | 'rank-asc' | 'lp' | 'name' | 'be-desc' | 'honor-desc'>('rank-desc');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [queueMode, setQueueMode] = useState<'solo' | 'flex'>('solo');
   const [confirmation, setConfirmation] = useState<ConfirmAction | null>(null);
@@ -248,6 +251,27 @@ export default function AccountsHubPage({
     return counts;
   }, [profiles, queueMode]);
 
+  // Aggregate Portfolio Across All Accounts
+  const portfolio = useMemo(() => {
+    let totalBE = 0;
+    let totalRP = 0;
+    let totalOE = 0;
+    let totalME = 0;
+    let syncedAccounts = 0;
+
+    for (const p of profiles) {
+      if (p.currencies) {
+        totalBE += p.currencies.blueEssence || 0;
+        totalRP += p.currencies.rp || 0;
+        totalOE += p.currencies.orangeEssence || 0;
+        totalME += p.currencies.mythicEssence || 0;
+        syncedAccounts++;
+      }
+    }
+
+    return { totalBE, totalRP, totalOE, totalME, syncedAccounts, totalAccounts: profiles.length };
+  }, [profiles]);
+
   // Filtered and sorted profiles
   const displayedProfiles = useMemo(() => {
     let result = [...profiles];
@@ -290,6 +314,14 @@ export default function AccountsHubPage({
       }
       if (sortBy === 'lp') {
         return (rankB.leaguePoints || 0) - (rankA.leaguePoints || 0);
+      }
+      if (sortBy === 'be-desc') {
+        return (b.currencies?.blueEssence || 0) - (a.currencies?.blueEssence || 0);
+      }
+      if (sortBy === 'honor-desc') {
+        const honorA = (a.honor?.honorLevel || 0) * 10 + (a.honor?.checkpoint || 0);
+        const honorB = (b.honor?.honorLevel || 0) * 10 + (b.honor?.checkpoint || 0);
+        return honorB - honorA;
       }
       if (sortBy === 'name') {
         return a.name.localeCompare(b.name);
@@ -341,6 +373,40 @@ export default function AccountsHubPage({
     }
 
     void executeSwitch(profile);
+  };
+
+  const handleSaveCurrentSession = async () => {
+    if (savingSession) return;
+    setSavingSession(true);
+    try {
+      await captureSavedLogin(false);
+      await loadProfiles();
+      await onRefreshSnapshot?.().catch(() => undefined);
+      const activeProf = profiles.find((p) => p.id === activeProfileId);
+      showToast?.(
+        'Riot Login Saved',
+        `Current Riot Client login bound to ${streamerMode ? 'selected profile' : (activeProf?.name || 'this account')}. 1-click switching is now ready.`,
+        'success'
+      );
+    } catch (err: any) {
+      if (err?.code === 'login-not-persisted') {
+        setConfirmation({
+          open: true,
+          title: "'Stay signed in' Required in Riot Client",
+          message:
+            "Riot Client was signed in without 'Stay signed in' checked under the password field. Riot did not generate a persistent session token on disk.\n\nTo enable 1-click account switching:\n1. Open Riot Client and sign out.\n2. Sign back in with 'Stay signed in' CHECKED.\n3. Return here and click 'Save Current Login'.",
+          actionLabel: 'Understood',
+          danger: false,
+          onConfirm: () => {
+            setConfirmation(null);
+          },
+        });
+      } else {
+        showToast?.('Could Not Save Riot Login', err?.message || 'Keep Riot Client open and signed in, then try again.', 'error');
+      }
+    } finally {
+      setSavingSession(false);
+    }
   };
 
   // Copy Riot ID
@@ -395,24 +461,37 @@ export default function AccountsHubPage({
 
   const handleSaveModal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!modalForm.name.trim()) return;
+    const trimmedName = modalForm.name.trim();
+    if (!trimmedName) {
+      showToast?.('Validation Error', 'Profile nickname is required.', 'error');
+      return;
+    }
+    const duplicate = profiles.find(
+      (p) => p.id !== editingProfile?.id && p.name.trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (duplicate) {
+      showToast?.('Duplicate Name', `An account named "${trimmedName}" already exists. Please choose a different nickname.`, 'error');
+      return;
+    }
     try {
       await saveLaunchProfile({
         ...(editingProfile || {}),
         id: editingProfile?.id || '',
-        name: modalForm.name.trim(),
+        name: trimmedName,
         riotId: modalForm.riotId.trim(),
         region: modalForm.region,
         accountLabel: modalForm.accountLabel.trim(),
         loginUsername: modalForm.loginUsername.trim(),
-        enabled: true,
+        enabled: editingProfile ? editingProfile.enabled : true,
         status: editingProfile?.status || 'offline',
         defaultGame: editingProfile?.defaultGame || 'lol',
         patchline: editingProfile?.patchline || 'live',
+        leagueLocale: editingProfile?.leagueLocale || 'auto',
+        connectToMUC: editingProfile ? editingProfile.connectToMUC : true,
       });
       setIsModalOpen(false);
       await loadProfiles();
-      showToast?.('Saved', `Account ${modalForm.name} saved successfully`, 'success');
+      showToast?.('Saved', `Account ${trimmedName} saved successfully`, 'success');
     } catch (err: any) {
       showToast?.('Save Failed', err?.message || 'Could not save profile', 'error');
     }
@@ -486,111 +565,10 @@ export default function AccountsHubPage({
 
       <div className="accounts-layout">
         {/* ═══════════════════════════════════════════════
-           LEFT SIDEBAR: RANK DISTRIBUTION & BACKUPS
-           ═══════════════════════════════════════════════ */}
-        <aside className="accounts-sidebar" aria-label="Accounts and Rank Filters">
-          <div className="accounts-sidebar__add-wrap">
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="accounts-sidebar__add-btn"
-              title="Add a new League account"
-            >
-              <Plus className="w-4 h-4 text-[#010a13]" />
-              <span>Add Account</span>
-            </button>
-          </div>
-
-          <div className="accounts-sidebar__dist-title">
-            <span>Rank Distribution</span>
-            <span className="accounts-sidebar__dist-count">{profiles.length} Total</span>
-          </div>
-
-          <div className="accounts-sidebar__ranks">
-            <button
-              type="button"
-              onClick={() => setSelectedTierFilter(null)}
-              className={`accounts-sidebar__rank-item ${selectedTierFilter === null ? 'is-selected' : ''}`}
-            >
-              <div className="accounts-sidebar__rank-left">
-                <span className="w-3.5 h-3.5 rounded-full border border-white/20 bg-white/5 flex items-center justify-center text-[9px]">
-                  *
-                </span>
-                <span className="accounts-sidebar__rank-name">All Tiers</span>
-              </div>
-              <span className="accounts-sidebar__rank-count">{profiles.length}</span>
-            </button>
-
-            {TIER_ORDER.map((tier) => {
-              const count = distribution[tier];
-              const isSelected = selectedTierFilter === tier;
-              const palette = TIER_PALETTES[tier];
-
-              return (
-                <button
-                  type="button"
-                  key={tier}
-                  onClick={() => setSelectedTierFilter(isSelected ? null : tier)}
-                  className={`accounts-sidebar__rank-item ${isSelected ? 'is-selected' : ''} ${count === 0 ? 'is-zero' : ''}`}
-                >
-                  <div className="accounts-sidebar__rank-left">
-                    <img
-                      src={`/league/crests/${tier.toLowerCase()}.svg`}
-                      alt=""
-                      className="accounts-sidebar__rank-crest"
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none';
-                      }}
-                    />
-                    <span
-                      className="accounts-sidebar__rank-name"
-                      style={{ color: count > 0 ? palette.base : undefined }}
-                    >
-                      {tier}
-                    </span>
-                  </div>
-                  <span className={`accounts-sidebar__rank-count ${count > 0 ? 'is-nonzero' : ''}`}>
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="accounts-sidebar__footer">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json"
-              className="hidden"
-              onChange={handleImportFile}
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="accounts-sidebar__footer-btn"
-              title="Import accounts from JSON backup"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Import</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExport}
-              className="accounts-sidebar__footer-btn"
-              title="Export accounts to JSON backup"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export</span>
-            </button>
-          </div>
-        </aside>
-
-        {/* ═══════════════════════════════════════════════
            MAIN HUB AREA: SEARCH, TOOLBAR, & ACCOUNT CARDS
            ═══════════════════════════════════════════════ */}
         <main className="accounts-main">
-          {/* Header Title & Queue Mode Toggle */}
+          {/* Header Title, Actions & Queue Mode Toggle */}
           <div className="accounts-header">
             <div>
               <div className="accounts-header__eyebrow">
@@ -599,45 +577,140 @@ export default function AccountsHubPage({
               <h1 className="accounts-header__title">Accounts Hub</h1>
             </div>
 
-            <div className="accounts-header__meta">
-              <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/[0.04] border border-white/[0.08]">
+            <div className="accounts-header__actions">
+              {/* Queue Mode Toggle */}
+              <div className="accounts-header__queue-toggle">
                 <button
                   type="button"
                   onClick={() => setQueueMode('solo')}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    queueMode === 'solo'
-                      ? 'bg-[#c8aa6e] text-[#010a13] shadow-[0_0_10px_rgba(200,170,110,0.3)]'
-                      : 'text-[#8f9ca3] hover:text-[#f0e6d2]'
-                  }`}
+                  className={`accounts-header__queue-btn ${queueMode === 'solo' ? 'is-active' : ''}`}
                 >
                   Ranked Solo/Duo
                 </button>
                 <button
                   type="button"
                   onClick={() => setQueueMode('flex')}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    queueMode === 'flex'
-                      ? 'bg-[#c8aa6e] text-[#010a13] shadow-[0_0_10px_rgba(200,170,110,0.3)]'
-                      : 'text-[#8f9ca3] hover:text-[#f0e6d2]'
-                  }`}
+                  className={`accounts-header__queue-btn ${queueMode === 'flex' ? 'is-active' : ''}`}
                 >
                   Ranked Flex
                 </button>
               </div>
 
-              <div className="flex items-center gap-2">
+              {/* Backup Import/Export */}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json"
+                className="hidden"
+                onChange={handleImportFile}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="accounts-header__btn-secondary"
+                title="Import accounts from JSON backup"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExport}
+                className="accounts-header__btn-secondary"
+                title="Export accounts to JSON backup"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export</span>
+              </button>
+
+              {/* Primary + Add Account Button */}
+              <button
+                type="button"
+                onClick={openAddModal}
+                className="accounts-header__btn-primary"
+                title="Add a new League account"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Account</span>
+              </button>
+
+              {/* Account Count & Refresh */}
+              <div className="accounts-header__refresh-wrap">
                 <span className="accounts-header__count">
-                  {displayedProfiles.length} of {profiles.length} account{profiles.length === 1 ? '' : 's'}
+                  {displayedProfiles.length} of {profiles.length}
                 </span>
                 <button
                   type="button"
                   onClick={() => void loadProfiles()}
                   disabled={loading}
-                  className="p-1 rounded-lg text-[#8f9ca3] hover:text-[#f0e6d2] hover:bg-white/[0.05] transition cursor-pointer"
+                  className="accounts-header__btn-refresh"
                   title="Refresh profiles"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                 </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Hextech Multi-Account Portfolio Bar with Official In-Game Currency Icons */}
+          <div className="accounts-portfolio-bar">
+            <div className="accounts-portfolio-bar__header">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#c8aa6e]" />
+                <span className="accounts-portfolio-bar__title">MULTI-ACCOUNT HEXTECH PORTFOLIO</span>
+              </div>
+              <span className="accounts-portfolio-bar__status">
+                {portfolio.syncedAccounts} of {portfolio.totalAccounts} accounts synced
+              </span>
+            </div>
+
+            <div className="accounts-portfolio-bar__grid">
+              <div className="accounts-portfolio-metric">
+                <div className="accounts-portfolio-metric__icon bg-[#0ac8b9]/10 border border-[#0ac8b9]/30">
+                  <img src="/league/blue-essence.svg" alt="BE" className="w-5 h-5 object-contain" />
+                </div>
+                <div className="flex flex-col">
+                  <span className="accounts-portfolio-metric__value text-[#0ac8b9]">
+                    {portfolio.totalBE.toLocaleString()} <small className="text-[10px] text-[#0ac8b9]/70 font-semibold">BE</small>
+                  </span>
+                  <span className="accounts-portfolio-metric__label">Blue Essence</span>
+                </div>
+              </div>
+
+              <div className="accounts-portfolio-metric">
+                <div className="accounts-portfolio-metric__icon bg-[#c8aa6e]/10 border border-[#c8aa6e]/30">
+                  <img src="/league/riot-points.svg" alt="RP" className="w-5 h-5 object-contain" />
+                </div>
+                <div className="flex flex-col">
+                  <span className="accounts-portfolio-metric__value text-[#f0e6d2]">
+                    {portfolio.totalRP.toLocaleString()} <small className="text-[10px] text-[#c8aa6e] font-semibold">RP</small>
+                  </span>
+                  <span className="accounts-portfolio-metric__label">Riot Points</span>
+                </div>
+              </div>
+
+              <div className="accounts-portfolio-metric">
+                <div className="accounts-portfolio-metric__icon bg-[#ff8200]/10 border border-[#ff8200]/30">
+                  <img src="/league/orange-essence.png" alt="OE" className="w-5 h-5 object-contain" />
+                </div>
+                <div className="flex flex-col">
+                  <span className="accounts-portfolio-metric__value text-[#ffb066]">
+                    {portfolio.totalOE.toLocaleString()} <small className="text-[10px] text-[#ff8200] font-semibold">OE</small>
+                  </span>
+                  <span className="accounts-portfolio-metric__label">Orange Essence</span>
+                </div>
+              </div>
+
+              <div className="accounts-portfolio-metric">
+                <div className="accounts-portfolio-metric__icon bg-[#a855f7]/10 border border-[#a855f7]/30">
+                  <img src="/league/mythic-essence.svg" alt="ME" className="w-5 h-5 object-contain" />
+                </div>
+                <div className="flex flex-col">
+                  <span className="accounts-portfolio-metric__value text-[#e9d5ff]">
+                    {portfolio.totalME.toLocaleString()} <small className="text-[10px] text-[#c084fc] font-semibold">ME</small>
+                  </span>
+                  <span className="accounts-portfolio-metric__label">Mythic Essence</span>
+                </div>
               </div>
             </div>
           </div>
@@ -664,6 +737,22 @@ export default function AccountsHubPage({
             </div>
 
             <div className="accounts-toolbar__controls">
+              {/* Rank Tier Filter (Moved from sidebar to clean toolbar dropdown) */}
+              <div className="accounts-toolbar__select-wrap">
+                <select
+                  value={selectedTierFilter || 'all'}
+                  onChange={(e) => setSelectedTierFilter(e.target.value === 'all' ? null : e.target.value)}
+                  className="accounts-toolbar__select"
+                >
+                  <option value="all">All Tiers ({profiles.length})</option>
+                  {TIER_ORDER.map((tier) => (
+                    <option key={tier} value={tier}>
+                      {tier} ({distribution[tier] || 0})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {/* Region Filter */}
               <div className="accounts-toolbar__select-wrap">
                 <select
@@ -689,6 +778,8 @@ export default function AccountsHubPage({
                   <option value="rank-desc">Sort: Highest Rank</option>
                   <option value="rank-asc">Sort: Lowest Rank</option>
                   <option value="lp">Sort: League Points (LP)</option>
+                  <option value="be-desc">Sort: Blue Essence (High to Low)</option>
+                  <option value="honor-desc">Sort: Honor Level (High to Low)</option>
                   <option value="name">Sort: Name (A-Z)</option>
                 </select>
               </div>
@@ -715,12 +806,50 @@ export default function AccountsHubPage({
             </div>
           </div>
 
+          {/* Riot Session Sync Banner */}
+          {connectedAccount?.available && (
+            <div className="accounts-hub__session-banner flex items-center justify-between gap-4 p-3.5 mb-5 rounded-2xl bg-[#091a29]/95 border border-[#0ac8b9]/30 shadow-lg backdrop-blur-md">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#0ac8b9]/15 border border-[#0ac8b9]/40 flex items-center justify-center shrink-0 text-[#0ac8b9]">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-[#f0e6d2] truncate">
+                      Riot Client Active:{' '}
+                      <span className="text-[#0ac8b9]">
+                        {connectedAccount.riotId || 'Connected Account'}
+                      </span>
+                    </span>
+                    {connectedAccount.region && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-[#8f9ca3] font-mono">
+                        {connectedAccount.region}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#8f9ca3] truncate mt-0.5">
+                    Save this session to enable 1-click switching. Make sure "Stay signed in" is checked in Riot Client.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSaveCurrentSession()}
+                disabled={savingSession}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0ac8b9]/20 hover:bg-[#0ac8b9]/30 border border-[#0ac8b9]/50 text-xs font-bold text-[#0ac8b9] hover:text-[#6ef1e4] transition cursor-pointer shrink-0 disabled:opacity-50"
+              >
+                {savingSession ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+                <span>{savingSession ? 'Saving Login…' : 'Save Current Login'}</span>
+              </button>
+            </div>
+          )}
+
           {/* Account Cards Container */}
           {displayedProfiles.length === 0 ? (
             <div className="accounts-empty-state">
               <Info className="w-10 h-10 text-[#c8aa6e]/60 mb-2" />
               <h3>No accounts match your criteria</h3>
-              <p>Try clearing your search query or selecting "All Tiers" in the left sidebar.</p>
+              <p>Try clearing your search query or selecting "All Tiers" in the rank tier filter.</p>
               <button
                 type="button"
                 onClick={() => {
@@ -784,7 +913,7 @@ export default function AccountsHubPage({
                     <span className="account-card__corner account-card__corner--br" />
 
                     {/* ═══════════════════════════════════════
-                       TOP SECTION: IDENTITY & STATE BADGES
+                       TOP SECTION: IDENTITY & CLEAN STATUS STRIP
                        ═══════════════════════════════════════ */}
                     <div className="account-card__header">
                       <div className="account-card__identity">
@@ -810,49 +939,64 @@ export default function AccountsHubPage({
                           </button>
                         </div>
 
-                        {/* Badges / Chips Row */}
+                        {/* Streamlined Status & Meta Row (Single Balanced Line) */}
                         <div className="account-card__meta-row">
-                          <span className="account-card__chip account-card__chip-region">
-                            {normalizeRegionLabel(profile.region)}
-                          </span>
-
-                          {/* Selected in RiftOps Badge */}
-                          {isActive && (
-                            <span
-                              className="account-card__chip account-card__chip-selected"
-                              title="Active selection in RiftOps profile store"
-                            >
-                              <Check className="w-3 h-3 text-[#0ac8b9]" />
-                              <span>Selected</span>
+                          <div className="account-card__meta-left">
+                            <span className="account-card__chip account-card__chip-region">
+                              {normalizeRegionLabel(profile.region)}
                             </span>
-                          )}
 
-                          {/* Authenticated in League Client Badge */}
-                          {isConnectedInClient && (
-                            <span
-                              className="account-card__chip account-card__chip-client"
-                              title="Currently authenticated and running in League Client"
-                            >
-                              <span className="account-card__pulse-dot" />
-                              <span>In Client</span>
-                            </span>
-                          )}
+                            {/* Consolidated Live Status Badge */}
+                            {isConnectedInClient ? (
+                              <span
+                                className="account-card__chip account-card__chip-client"
+                                title="Currently authenticated and running in League Client"
+                              >
+                                <span className="account-card__pulse-dot" />
+                                <span>In Client</span>
+                              </span>
+                            ) : isActive ? (
+                              <span
+                                className="account-card__chip account-card__chip-selected"
+                                title="Active selection in RiftOps profile store"
+                              >
+                                <Check className="w-3 h-3 text-[#0ac8b9]" />
+                                <span>Active</span>
+                              </span>
+                            ) : sessionInfo.type !== 'dim' ? (
+                              <span
+                                className={`account-card__chip account-card__chip-${sessionInfo.type}`}
+                                title={sessionInfo.tip}
+                              >
+                                {sessionInfo.type === 'success' && <ShieldCheck className="w-3 h-3 text-[#0ac8b9]" />}
+                                {sessionInfo.type === 'warn' && <AlertTriangle className="w-3 h-3 text-amber-400" />}
+                                <span>{sessionInfo.label}</span>
+                              </span>
+                            ) : null}
 
-                          {/* Session Vault Status Badge */}
-                          <span
-                            className={`account-card__chip account-card__chip-${sessionInfo.type}`}
-                            title={sessionInfo.tip}
-                          >
-                            {sessionInfo.type === 'success' && <ShieldCheck className="w-3 h-3 text-[#0ac8b9]" />}
-                            {sessionInfo.type === 'warn' && <AlertTriangle className="w-3 h-3 text-amber-400" />}
-                            {sessionInfo.type === 'dim' && <Lock className="w-3 h-3 text-[#8f9ca3]" />}
-                            <span>{sessionInfo.label}</span>
-                          </span>
+                            {profile.accountLabel && (
+                              <span className="account-card__chip account-card__chip-label truncate max-w-[120px]" title={profile.accountLabel}>
+                                {profile.accountLabel}
+                              </span>
+                            )}
+                          </div>
 
-                          {profile.accountLabel && (
-                            <span className="account-card__chip account-card__chip-label truncate max-w-[110px]" title={profile.accountLabel}>
-                              {profile.accountLabel}
-                            </span>
+                          {/* Honor Badge neatly aligned right */}
+                          {profile.honor && (
+                            <div className="account-card__meta-right">
+                              <span
+                                className={`account-card__honor-badge honor-level-${profile.honor.honorLevel}`}
+                                title={`Honor Level ${profile.honor.honorLevel}${
+                                  profile.honor.checkpoint > 0 ? ` (Checkpoint ${profile.honor.checkpoint}/3)` : ''
+                                }${profile.honor.rewardsLocked ? ' [Rewards Locked]' : ''}`}
+                              >
+                                <Award className="w-3 h-3" />
+                                <span>Honor {profile.honor.honorLevel}</span>
+                                {profile.honor.rewardsLocked && (
+                                  <span className="account-card__honor-locked">Locked</span>
+                                )}
+                              </span>
+                            </div>
                           )}
                         </div>
                       </div>
@@ -894,6 +1038,18 @@ export default function AccountsHubPage({
                             >
                               <Zap className="w-3.5 h-3.5 text-[#c8aa6e]" />
                               <span>Switch Now</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                void handleSaveCurrentSession();
+                              }}
+                              disabled={savingSession}
+                              className="flex items-center gap-2 px-3 py-2 text-[#0ac8b9] hover:text-[#6ef1e4] hover:bg-[#0ac8b9]/10 rounded cursor-pointer transition text-left"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>{status?.saved ? 'Update Saved Login' : 'Save Current Login'}</span>
                             </button>
                             <div className="h-px bg-white/10 my-0.5" />
                             <button
@@ -964,19 +1120,70 @@ export default function AccountsHubPage({
                     </div>
 
                     {/* ═══════════════════════════════════════
+                       DEDICATED CURRENCY STRIP WITH IN-GAME ICONS
+                       ═══════════════════════════════════════ */}
+                    {profile.currencies && (
+                      <div className="account-card__currency-bar">
+                        <div className="account-card__currency-item" title="Blue Essence">
+                          <img src="/league/blue-essence.svg" alt="BE" className="account-card__currency-icon" />
+                          <span className="account-card__currency-val text-[#0ac8b9]">
+                            {profile.currencies.blueEssence.toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="account-card__currency-item" title="Riot Points">
+                          <img src="/league/riot-points.svg" alt="RP" className="account-card__currency-icon" />
+                          <span className="account-card__currency-val text-[#f0e6d2]">
+                            {profile.currencies.rp.toLocaleString()}
+                          </span>
+                        </div>
+                        {profile.currencies.orangeEssence > 0 && (
+                          <div className="account-card__currency-item" title="Orange Essence">
+                            <img src="/league/orange-essence.png" alt="OE" className="account-card__currency-icon" />
+                            <span className="account-card__currency-val text-[#ffb066]">
+                              {profile.currencies.orangeEssence.toLocaleString()}
+                            </span>
+                          </div>
+                        )}
+                        {profile.currencies.mythicEssence > 0 && (
+                          <div className="account-card__currency-item" title="Mythic Essence">
+                            <img src="/league/mythic-essence.svg" alt="ME" className="account-card__currency-icon" />
+                            <span className="account-card__currency-val text-[#e9d5ff]">
+                              {profile.currencies.mythicEssence.toLocaleString()}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* ═══════════════════════════════════════
                        BOTTOM SECTION: BALANCED ACTION ROW
                        ═══════════════════════════════════════ */}
                     <div className="account-card__footer">
                       {isActive ? (
-                        <button
-                          type="button"
-                          disabled
-                          className="account-card__btn-login is-active-btn"
-                          title="Currently active in RiftOps"
-                        >
-                          <UserCheck className="w-4 h-4 text-[#0ac8b9]" />
-                          <span>ACTIVE IN RIFTOPS</span>
-                        </button>
+                        <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                          <button
+                            type="button"
+                            disabled
+                            className="account-card__btn-login is-active-btn flex-1"
+                            title="Currently active in RiftOps"
+                          >
+                            <UserCheck className="w-4 h-4 text-[#0ac8b9]" />
+                            <span>ACTIVE IN RIFTOPS</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveCurrentSession()}
+                            disabled={savingSession}
+                            className="account-card__btn-edit"
+                            title={status?.saved ? 'Update or refresh saved Riot login' : 'Save current Riot login'}
+                          >
+                            {savingSession ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0ac8b9]" />
+                            ) : (
+                              <ShieldCheck className="w-3.5 h-3.5 text-[#0ac8b9]" />
+                            )}
+                          </button>
+                        </div>
                       ) : (
                         <button
                           type="button"
@@ -1065,6 +1272,36 @@ export default function AccountsHubPage({
                       </span>
                     </div>
 
+                    <div className="flex items-center gap-3">
+                      {profile.currencies && (
+                        <div className="flex items-center gap-2.5 text-xs">
+                          <span className="flex items-center gap-1 text-[#0ac8b9] font-bold">
+                            <img src="/league/blue-essence.svg" alt="BE" className="w-3.5 h-3.5 object-contain" />
+                            <span>{profile.currencies.blueEssence.toLocaleString()}</span>
+                          </span>
+                          <span className="flex items-center gap-1 text-[#f0e6d2] font-bold">
+                            <img src="/league/riot-points.svg" alt="RP" className="w-3.5 h-3.5 object-contain" />
+                            <span>{profile.currencies.rp.toLocaleString()}</span>
+                          </span>
+                          {profile.currencies.mythicEssence > 0 && (
+                            <span className="flex items-center gap-1 text-[#e9d5ff] font-bold">
+                              <img src="/league/mythic-essence.svg" alt="ME" className="w-3.5 h-3.5 object-contain" />
+                              <span>{profile.currencies.mythicEssence}</span>
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {profile.honor && (
+                        <span
+                          className={`account-card__honor-badge honor-level-${profile.honor.honorLevel}`}
+                          title={`Honor Level ${profile.honor.honorLevel}`}
+                        >
+                          <Award className="w-3 h-3" />
+                          <span>H{profile.honor.honorLevel}</span>
+                        </span>
+                      )}
+                    </div>
+
                     <div className="flex items-center gap-1.5">
                       <span className={`account-card__chip account-card__chip-${sessionInfo.type}`}>
                         {sessionInfo.label}
@@ -1073,10 +1310,25 @@ export default function AccountsHubPage({
 
                     <div className="flex items-center justify-end gap-2">
                       {isActive ? (
-                        <button type="button" disabled className="account-card__btn-login is-active-btn px-4">
-                          <UserCheck className="w-3.5 h-3.5 text-[#0ac8b9]" />
-                          <span>Active</span>
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button type="button" disabled className="account-card__btn-login is-active-btn px-4">
+                            <UserCheck className="w-3.5 h-3.5 text-[#0ac8b9]" />
+                            <span>Active</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveCurrentSession()}
+                            disabled={savingSession}
+                            className="account-card__btn-edit"
+                            title={status?.saved ? 'Update or refresh saved Riot login' : 'Save current Riot login'}
+                          >
+                            {savingSession ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0ac8b9]" />
+                            ) : (
+                              <ShieldCheck className="w-3.5 h-3.5 text-[#0ac8b9]" />
+                            )}
+                          </button>
+                        </div>
                       ) : (
                         <button
                           type="button"
@@ -1217,6 +1469,13 @@ export default function AccountsHubPage({
                 <button type="submit" className="accounts-modal__btn-primary">
                   {editingProfile ? 'Save Changes' : 'Add Profile'}
                 </button>
+              </div>
+
+              <div className="mt-3.5 pt-3 border-t border-white/10 flex items-start gap-2 text-xs text-[#8f9ca3]">
+                <ShieldCheck className="w-4 h-4 text-[#0ac8b9] shrink-0 mt-0.5" />
+                <span>
+                  To enable 1-click login switching, sign into Riot Client with <strong className="text-[#f0e6d2]">"Stay signed in"</strong> checked, then click <strong className="text-[#0ac8b9]">"Save Current Login"</strong> in Accounts Hub.
+                </span>
               </div>
             </form>
           </div>

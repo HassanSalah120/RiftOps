@@ -25,4 +25,5 @@ func windowMinimize()       {}
 func windowToggleMaximize() {}
 func windowClose()          {}
 func windowStartDrag()      {}
+func windowStartResize(edge string) {}
 func windowIsMaximized() bool { return false }

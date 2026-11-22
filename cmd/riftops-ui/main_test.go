@@ -393,9 +393,11 @@ func TestAutomationHandlersRejectWrongMethodsBeforeTouchingLCU(t *testing.T) {
 		{"launch League", lcuLaunchLeagueHandler, http.MethodGet},
 		{"dodge", lcuDodgeHandler, http.MethodGet},
 		{"presence", lcuAvailabilityHandler, http.MethodGet},
-		{"profile background", lcuProfileBackgroundHandler, http.MethodGet},
+		{"profile background", lcuProfileBackgroundHandler, http.MethodDelete},
 		{"profile icon", lcuProfileIconHandler, http.MethodGet},
 		{"honor ballot", lcuHonorBallotHandler, http.MethodPost},
+		{"honor status", lcuHonorHandler, http.MethodPost},
+		{"apex cutoffs", lcuApexCutoffsHandler, http.MethodPost},
 		{"honor player", lcuHonorPlayerHandler, http.MethodGet},
 		{"play again", lcuPlayAgainHandler, http.MethodGet},
 		{"claim rewards", lcuClaimEventRewardsHandler, http.MethodGet},
@@ -558,5 +560,105 @@ func TestSaveProfilePreservesMetadataOnRepeatedEdits(t *testing.T) {
 	}
 	if res2.Patchline != "pbe" || res2.StartupStatus != settings.StartupStatus(model.StatusMobile) || res2.Status != model.StatusMobile || res2.LeagueLocale != "ja_JP" || !res2.ConnectToMUC {
 		t.Errorf("metadata altered on repeated edit: %+v", res2)
+	}
+}
+
+func TestLCUApexCutoffsAndHonorEndpoints(t *testing.T) {
+	gmPayload := `{"tier":"GRANDMASTER","divisions":[{"tier":"GRANDMASTER","minLpForApexTier":200,"maxLeagueSize":700,"standings":[{"leaguePoints":2569},{"leaguePoints":1670}]}]}`
+	chalPayload := `{"tier":"CHALLENGER","divisions":[{"tier":"CHALLENGER","minLpForApexTier":500,"maxLeagueSize":300,"standings":[{"leaguePoints":4441},{"leaguePoints":2347}]}]}`
+	honorPayload := `{"honorLevel":5,"checkpoint":2,"rewardsLocked":false}`
+	profilePayload := `{"backgroundSkinId":203022}`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/lol-ranked/v1/apex-leagues/RANKED_SOLO_5x5/GRANDMASTER":
+			_, _ = w.Write([]byte(gmPayload))
+		case "/lol-ranked/v1/apex-leagues/RANKED_SOLO_5x5/CHALLENGER":
+			_, _ = w.Write([]byte(chalPayload))
+		case "/lol-honor-v2/v1/profile":
+			_, _ = w.Write([]byte(honorPayload))
+		case "/lol-summoner/v1/current-summoner/summoner-profile":
+			_, _ = w.Write([]byte(profilePayload))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	lf := riotclient.NewTestLockfile(server.URL)
+	cleanup := riotclient.SetLCULockfileForTest(lf)
+	defer cleanup()
+
+	// Test GET /api/lcu/apex-cutoffs
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/lcu/apex-cutoffs?queue=RANKED_SOLO_5x5", nil)
+	lcuApexCutoffsHandler(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("apex cutoffs returned %d: %s", rec.Code, rec.Body.String())
+	}
+	var cutoffs riotclient.ApexCutoffs
+	if err := json.NewDecoder(rec.Body).Decode(&cutoffs); err != nil {
+		t.Fatal(err)
+	}
+	if cutoffs.Grandmaster.CutoffLP != 1670 || cutoffs.Challenger.CutoffLP != 2347 {
+		t.Fatalf("unexpected cutoffs: %+v", cutoffs)
+	}
+
+	// Test GET /api/lcu/honor
+	recHonor := httptest.NewRecorder()
+	reqHonor := httptest.NewRequest(http.MethodGet, "/api/lcu/honor", nil)
+	lcuHonorHandler(recHonor, reqHonor)
+	if recHonor.Code != http.StatusOK {
+		t.Fatalf("honor returned %d: %s", recHonor.Code, recHonor.Body.String())
+	}
+	var honor riotclient.LCUHonorProfile
+	if err := json.NewDecoder(recHonor.Body).Decode(&honor); err != nil {
+		t.Fatal(err)
+	}
+	if honor.HonorLevel != 5 || honor.Checkpoint != 2 || honor.RewardsLocked {
+		t.Fatalf("unexpected honor: %+v", honor)
+	}
+
+	// Test GET /api/lcu/profile-background
+	recBg := httptest.NewRecorder()
+	reqBg := httptest.NewRequest(http.MethodGet, "/api/lcu/profile-background", nil)
+	lcuProfileBackgroundHandler(recBg, reqBg)
+	if recBg.Code != http.StatusOK {
+		t.Fatalf("profile background returned %d: %s", recBg.Code, recBg.Body.String())
+	}
+	var bg struct {
+		BackgroundSkinID int `json:"backgroundSkinId"`
+	}
+	if err := json.NewDecoder(recBg.Body).Decode(&bg); err != nil {
+		t.Fatal(err)
+	}
+	if bg.BackgroundSkinID != 203022 {
+		t.Fatalf("unexpected backgroundSkinId: %d", bg.BackgroundSkinID)
+	}
+}
+
+func TestWindowResizeHandler(t *testing.T) {
+	// Query param edge
+	req := httptest.NewRequest(http.MethodPost, "/api/window/resize?edge=bottom-right", nil)
+	rec := httptest.NewRecorder()
+	windowResizeHandler(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 No Content, got %d", rec.Code)
+	}
+
+	// JSON body edge
+	req2 := httptest.NewRequest(http.MethodPost, "/api/window/resize", bytes.NewBufferString(`{"edge":"left"}`))
+	rec2 := httptest.NewRecorder()
+	windowResizeHandler(rec2, req2)
+	if rec2.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 No Content, got %d", rec2.Code)
+	}
+
+	// Missing edge
+	req3 := httptest.NewRequest(http.MethodPost, "/api/window/resize", nil)
+	rec3 := httptest.NewRecorder()
+	windowResizeHandler(rec3, req3)
+	if rec3.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request, got %d", rec3.Code)
 	}
 }

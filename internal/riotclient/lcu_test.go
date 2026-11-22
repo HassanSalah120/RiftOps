@@ -1110,7 +1110,7 @@ func TestLootRecipeDiscoveryAndCraft(t *testing.T) {
 func TestFetchLCUWalletFallsBackToStorePlugin(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/lol-login/v1/wallet":
+		case "/lol-loot/v1/player-loot", "/lol-login/v1/wallet":
 			http.Error(w, "missing", http.StatusNotFound)
 		case "/lol-store/v1/wallet":
 			_, _ = w.Write([]byte(`{"rp":840,"ip":12000}`))
@@ -1127,6 +1127,129 @@ func TestFetchLCUWalletFallsBackToStorePlugin(t *testing.T) {
 	body, err := testLockfile(server.URL).FetchLCUWallet(context.Background())
 	if err != nil || !strings.Contains(string(body), `"rp":840`) {
 		t.Fatalf("wallet body = %s, err = %v", body, err)
+	}
+}
+
+func TestFetchLCUWalletExtractsPlayerLootCurrencies(t *testing.T) {
+	lootPayload := `[
+		{"lootId": "CURRENCY_champion", "count": 128331},
+		{"lootId": "CURRENCY_RP", "count": 2135},
+		{"lootId": "CURRENCY_cosmetic", "count": 4500},
+		{"lootId": "CURRENCY_mythic", "count": 125}
+	]`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/lol-loot/v1/player-loot" {
+			_, _ = w.Write([]byte(lootPayload))
+			return
+		}
+		t.Fatalf("unexpected path %q", r.URL.Path)
+	}))
+	defer server.Close()
+
+	previousClient := httpClient
+	httpClient = server.Client()
+	defer func() { httpClient = previousClient }()
+
+	body, err := testLockfile(server.URL).FetchLCUWallet(context.Background())
+	if err != nil {
+		t.Fatalf("FetchLCUWallet failed: %v", err)
+	}
+	var wallet LCUWallet
+	if err := json.Unmarshal(body, &wallet); err != nil {
+		t.Fatalf("failed to decode wallet: %v", err)
+	}
+	if wallet.BlueEssence != 128331 || wallet.RP != 2135 || wallet.OrangeEssence != 4500 || wallet.MythicEssence != 125 {
+		t.Fatalf("unexpected wallet values: %+v", wallet)
+	}
+}
+
+func TestFetchLCUHonorAndProfileBackground(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/lol-honor-v2/v1/profile":
+			_, _ = w.Write([]byte(`{"honorLevel": 5, "checkpoint": 3, "rewardsLocked": false}`))
+		case "/lol-summoner/v1/current-summoner/summoner-profile":
+			_, _ = w.Write([]byte(`{"backgroundSkinId": 203022}`))
+		default:
+			t.Fatalf("unexpected path %q", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	previousClient := httpClient
+	httpClient = server.Client()
+	defer func() { httpClient = previousClient }()
+
+	lf := testLockfile(server.URL)
+	honor, err := lf.FetchLCUHonor(context.Background())
+	if err != nil || honor.HonorLevel != 5 || honor.Checkpoint != 3 || honor.RewardsLocked {
+		t.Fatalf("unexpected honor: %+v, err: %v", honor, err)
+	}
+
+	skinID, err := lf.FetchProfileBackground(context.Background())
+	if err != nil || skinID != 203022 {
+		t.Fatalf("unexpected skinID: %d, err: %v", skinID, err)
+	}
+}
+
+func TestFetchApexCutoffs(t *testing.T) {
+	gmPayload := `{
+		"tier": "GRANDMASTER",
+		"queueType": "RANKED_SOLO_5x5",
+		"nextApexUpdateMillis": 1795304700000,
+		"divisions": [{
+			"tier": "GRANDMASTER",
+			"minLpForApexTier": 200,
+			"maxLeagueSize": 700,
+			"standings": [
+				{"leaguePoints": 2569, "position": 1},
+				{"leaguePoints": 1670, "position": 700}
+			]
+		}]
+	}`
+	chalPayload := `{
+		"tier": "CHALLENGER",
+		"queueType": "RANKED_SOLO_5x5",
+		"nextApexUpdateMillis": 1795304700000,
+		"divisions": [{
+			"tier": "CHALLENGER",
+			"minLpForApexTier": 500,
+			"maxLeagueSize": 300,
+			"standings": [
+				{"leaguePoints": 4441, "position": 1},
+				{"leaguePoints": 2347, "position": 300}
+			]
+		}]
+	}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/lol-ranked/v1/apex-leagues/RANKED_SOLO_5x5/GRANDMASTER":
+			_, _ = w.Write([]byte(gmPayload))
+		case "/lol-ranked/v1/apex-leagues/RANKED_SOLO_5x5/CHALLENGER":
+			_, _ = w.Write([]byte(chalPayload))
+		default:
+			t.Fatalf("unexpected path %q", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	previousClient := httpClient
+	httpClient = server.Client()
+	defer func() { httpClient = previousClient }()
+
+	lf := testLockfile(server.URL)
+	cutoffs, err := lf.FetchApexCutoffs(context.Background(), "RANKED_SOLO_5x5")
+	if err != nil {
+		t.Fatalf("FetchApexCutoffs failed: %v", err)
+	}
+	if cutoffs.Grandmaster.CutoffLP != 1670 || cutoffs.Grandmaster.LadderSize != 2 || cutoffs.Grandmaster.HighestLP != 2569 {
+		t.Fatalf("unexpected GM cutoffs: %+v", cutoffs.Grandmaster)
+	}
+	if cutoffs.Challenger.CutoffLP != 2347 || cutoffs.Challenger.LadderSize != 2 || cutoffs.Challenger.HighestLP != 4441 {
+		t.Fatalf("unexpected Challenger cutoffs: %+v", cutoffs.Challenger)
+	}
+	if cutoffs.NextApexUpdateMillis != 1795304700000 {
+		t.Fatalf("unexpected NextApexUpdateMillis: %d", cutoffs.NextApexUpdateMillis)
 	}
 }
 
