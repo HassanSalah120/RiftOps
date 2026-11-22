@@ -1031,7 +1031,7 @@ export default function HomePage({
                   <div className="home-apex-block__title">
                     <span className="flex items-center gap-1.5 min-w-0">
                       <Clock className="w-3.5 h-3.5 text-[#0ac8b9] shrink-0" />
-                      <span className="truncate">Decay Banking</span>
+                      <span className="whitespace-nowrap">Decay Banking</span>
                     </span>
                     <span className={`home-apex-bank-pill is-${apexAnalytics.decayStatus} shrink-0`}>
                       {apexAnalytics.isApex || apexAnalytics.isDiamond ? (
@@ -1083,7 +1083,7 @@ export default function HomePage({
                   ) : (
                     <div className="home-decay-immune-state">
                       <ShieldCheck className="w-4 h-4 text-[#0ac8b9] shrink-0" />
-                      <span>Immune to decay (Diamond &amp; below do not decay or bank days)</span>
+                      <span>Immune to decay (Emerald &amp; below do not decay or bank days)</span>
                     </div>
                   )}
                 </div>
@@ -1093,10 +1093,10 @@ export default function HomePage({
                   <div className="home-apex-block__title">
                     <span className="flex items-center gap-1.5 min-w-0">
                       <Trophy className="w-3.5 h-3.5 text-[#c8aa6e] shrink-0" />
-                      <span className="truncate">Promotion Cutoffs</span>
+                      <span className="whitespace-nowrap">Promotion Cutoffs</span>
                     </span>
                     <span className="text-[10px] text-[#8f9ca3] font-mono shrink-0">
-                      {apexAnalytics.nextRecalc}
+                      Recalc at {apexAnalytics.nextRecalc}
                     </span>
                   </div>
 
