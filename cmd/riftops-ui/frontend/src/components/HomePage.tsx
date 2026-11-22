@@ -1072,7 +1072,7 @@ export default function HomePage({
                         </div>
                         <div className="home-decay-metric">
                           <span className="home-decay-metric__label">
-                            {apexAnalytics.bankedDays === 0 ? 'Active Penalty:' : 'Penalty at 0d:'}
+                            {apexAnalytics.bankedDays === 0 ? 'Active Penalty:' : 'Decay Rate:'}
                           </span>
                           <strong className={`home-decay-metric__value font-mono ${apexAnalytics.bankedDays === 0 ? 'text-rose-400 font-bold animate-pulse' : 'text-amber-400'}`}>
                             {apexAnalytics.isApex ? '-75 LP/day' : '-50 LP/7d'}
