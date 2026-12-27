@@ -37,7 +37,7 @@ for (const item of document.querySelectorAll('details[id]')) {
   if (location.hash === '#' + item.id) item.open = true
 }
 
-// The release page remains usable if GitHub is offline or rate-limits requests.
+// Leave working static links in place if GitHub rate-limits the request.
 async function showPublishedDownloads() {
   const repo = 'HassanSalah120/RiftOps'
   const response = await fetch('https://api.github.com/repos/' + repo + '/releases/latest')
@@ -45,6 +45,8 @@ async function showPublishedDownloads() {
   const release = await response.json()
   if (!/^v\d+\.\d+\.\d+$/.test(release.tag_name)) return
   const version = release.tag_name.slice(1)
+  const [major, minor, patch] = version.split('.').map(Number)
+  if (major < 2 || (major === 2 && (minor < 11 || (minor === 11 && patch < 1)))) return
   const names = {
     setup: 'RiftOps-Setup-' + version + '-x64.exe',
     portable: 'RiftOps-' + version + '-win-x64.exe',
@@ -54,6 +56,7 @@ async function showPublishedDownloads() {
   for (const link of document.querySelectorAll('[data-package]')) {
     const name = names[link.dataset.package]
     if (files.has(name) && files.has(name + '.sha256')) {
+      if (link.dataset.package === 'mac') link.textContent = 'Download macOS .zip ↓'
       link.href = 'https://github.com/' + repo + '/releases/download/' + release.tag_name + '/' + name
     }
   }
