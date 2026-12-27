@@ -623,6 +623,11 @@ func lcuStatusMessageHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func lcuProfileBackgroundHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
+		httpError(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	lf := riotclient.GetLCULockfile()
 	if lf == nil {
 		httpError(w, "LCU not connected", http.StatusServiceUnavailable)
@@ -676,9 +681,6 @@ func lcuProfileBackgroundHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
-		return
-	default:
-		httpError(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 }

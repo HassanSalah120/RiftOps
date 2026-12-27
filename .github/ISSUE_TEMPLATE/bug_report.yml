@@ -22,8 +22,8 @@ body:
     id: version
     attributes:
       label: RiftOps Version
-      description: The version of RiftOps shown in Settings or the window header (for example v2.11.0)
-      placeholder: v2.11.0
+      description: The version of RiftOps shown in Settings or the window header (for example v2.11.1)
+      placeholder: v2.11.1
     validations:
       required: true
   - type: dropdown

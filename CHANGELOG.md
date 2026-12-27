@@ -1,7 +1,8 @@
 # Changelog
 
-## v2.11.0 — 2026-12-27
+## v2.11.1 — 2026-12-27
 
+- Profile backgrounds reject unsupported request methods even when League is disconnected. Updated the frontend build dependencies and Node 22 test command.
 - Redesigned the 12 desktop workspaces and first-run setup with new artwork, clearer navigation, and layouts that adapt to narrow windows.
 - Home brings the launcher, account menu, Solo/Duo rank, quick controls, and five expandable recent matches together. Saved splash preferences still apply.
 - Browse accounts by rank and region, open account details, and collapse filters on smaller screens. The phone layout includes a navigation dock.
