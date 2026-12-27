@@ -5,6 +5,7 @@ package riotclient
 // them and treat 404/405 as a patch-level absence rather than a global error.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -185,6 +186,9 @@ type LCUMatchmakingDiagnostics struct {
 func (lf *Lockfile) FetchMatchmakingDiagnostics(ctx context.Context) (LCUMatchmakingDiagnostics, []LCUMatchmakingError, error) {
 	var diagnostics LCUMatchmakingDiagnostics
 	if err := lf.getExpansionJSON(ctx, "/lol-matchmaking/v1/search", &diagnostics); err != nil {
+		if isRetryableLCURouteError(err) {
+			return diagnostics, nil, nil
+		}
 		return diagnostics, nil, err
 	}
 	errorsList := diagnostics.Errors
@@ -473,19 +477,80 @@ func (lf *Lockfile) UpdateChatSettings(ctx context.Context, settings LCUChatSett
 	return updated, nil
 }
 
+// lcuTime accepts the epoch milliseconds League sends, and an ISO string from older payloads.
+type lcuTime struct {
+	value any
+}
+
+func (t *lcuTime) UnmarshalJSON(data []byte) error {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || string(data) == "null" {
+		t.value = nil
+		return nil
+	}
+	if data[0] == '"' {
+		var text string
+		if err := json.Unmarshal(data, &text); err != nil {
+			return err
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			t.value = nil
+			return nil
+		}
+		t.value = text
+		return nil
+	}
+	var millis int64
+	if err := json.Unmarshal(data, &millis); err != nil {
+		return err
+	}
+	t.value = millis
+	return nil
+}
+
+func (t lcuTime) MarshalJSON() ([]byte, error) {
+	if t.value == nil {
+		return []byte("null"), nil
+	}
+	return json.Marshal(t.value)
+}
+
+func (t lcuTime) Int64() (int64, bool) {
+	switch value := t.value.(type) {
+	case int64:
+		return value, true
+	case string:
+		parsed, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		return parsed, true
+	default:
+		return 0, false
+	}
+}
+
 type LCUMission struct {
-	ID          string            `json:"id"`
-	Title       string            `json:"title"`
-	Description string            `json:"description"`
-	HelperText  string            `json:"helperText,omitempty"`
-	Status      string            `json:"status"`
-	Viewed      bool              `json:"viewed"`
-	StartTime   string            `json:"startTime,omitempty"`
-	EndTime     string            `json:"endTime,omitempty"`
-	SeriesName  string            `json:"seriesName,omitempty"`
-	Sequence    int               `json:"sequence,omitempty"`
-	Objectives  []json.RawMessage `json:"objectives,omitempty"`
-	Rewards     []json.RawMessage `json:"rewards,omitempty"`
+	ID                 string            `json:"id"`
+	Title              string            `json:"title"`
+	MissionLineText    string            `json:"missionLineText,omitempty"`
+	Description        string            `json:"description"`
+	HelperText         string            `json:"helperText,omitempty"`
+	Status             string            `json:"status"`
+	Viewed             bool              `json:"viewed"`
+	StartTime          lcuTime           `json:"startTime,omitempty"`
+	EndTime            lcuTime           `json:"endTime,omitempty"`
+	SeriesName         string            `json:"seriesName,omitempty"`
+	Sequence           int               `json:"sequence,omitempty"`
+	DisplayType        string            `json:"displayType,omitempty"`
+	IconImageURL       string            `json:"iconImageUrl,omitempty"`
+	BackgroundImageURL string            `json:"backgroundImageUrl,omitempty"`
+	Display            json.RawMessage   `json:"display,omitempty"`
+	Media              json.RawMessage   `json:"media,omitempty"`
+	Metadata           json.RawMessage   `json:"metadata,omitempty"`
+	Objectives         []json.RawMessage `json:"objectives,omitempty"`
+	Rewards            []json.RawMessage `json:"rewards,omitempty"`
 }
 
 type LCUMissionSeries struct {
@@ -493,8 +558,8 @@ type LCUMissionSeries struct {
 	Title       string   `json:"title"`
 	Description string   `json:"description"`
 	Status      string   `json:"status"`
-	StartDate   string   `json:"startDate,omitempty"`
-	EndDate     string   `json:"endDate,omitempty"`
+	StartDate   lcuTime  `json:"startDate,omitempty"`
+	EndDate     lcuTime  `json:"endDate,omitempty"`
 	Type        string   `json:"type,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
 }

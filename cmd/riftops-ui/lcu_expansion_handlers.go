@@ -81,9 +81,6 @@ func lcuChampSelectChampionSwapsHandler(w http.ResponseWriter, r *http.Request) 
 		}
 		writeSafeJSON(w, swaps)
 	case http.MethodPost:
-		if !desktopExpansion(w, r) {
-			return
-		}
 		var body champSelectChampionSwapRequest
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			httpError(w, "Invalid champion swap request", http.StatusBadRequest)
@@ -136,7 +133,7 @@ func lcuOngoingChampSelectSwapsHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func lcuOngoingChampSelectSwapClearHandler(w http.ResponseWriter, r *http.Request) {
-	if !desktopExpansion(w, r) || !expansionMethod(w, r, http.MethodPost) {
+	if !expansionMethod(w, r, http.MethodPost) {
 		return
 	}
 	lf := safeLCU(w)
@@ -574,6 +571,21 @@ func lcuCustomChampSelectCancelHandler(w http.ResponseWriter, r *http.Request) {
 	writeSafeJSON(w, map[string]bool{"ok": true})
 }
 
+func isChatPrivacyUnavailableError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var lcuErr *riotclient.LCUError
+	if errors.As(err, &lcuErr) {
+		switch lcuErr.StatusCode {
+		case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusConflict, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable:
+			return true
+		}
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "empty league response")
+}
+
 func lcuChatPrivacyHandler(w http.ResponseWriter, r *http.Request) {
 	lf := safeLCU(w)
 	if lf == nil || !expansionMethod(w, r, http.MethodGet) {
@@ -583,11 +595,19 @@ func lcuChatPrivacyHandler(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	mutes, err := lf.FetchChatMutes(ctx)
 	if err != nil {
+		if isChatPrivacyUnavailableError(err) {
+			writeSafeJSON(w, map[string]any{"mutes": []map[string]any{}, "settings": sanitizeChatSettings(nil), "chatDisconnected": true})
+			return
+		}
 		writeExpansionError(w, err)
 		return
 	}
 	settings, err := lf.FetchChatSettings(ctx)
 	if err != nil {
+		if isChatPrivacyUnavailableError(err) {
+			writeSafeJSON(w, map[string]any{"mutes": []map[string]any{}, "settings": sanitizeChatSettings(nil), "chatDisconnected": true})
+			return
+		}
 		writeExpansionError(w, err)
 		return
 	}
@@ -721,10 +741,36 @@ func lcuMissionsHandler(w http.ResponseWriter, r *http.Request) {
 		for index, rawReward := range mission.Rewards {
 			rewards = append(rewards, normalizeMissionReward(rawReward, index))
 		}
+		title := strings.TrimSpace(mission.Title)
+		if title == "" {
+			title = strings.TrimSpace(mission.MissionLineText)
+		}
+		mediaObj := rawObject(mission.Media)
+		metaObj := rawObject(mission.Metadata)
+		displayObj := rawObject(mission.Display)
+		missionType := rawString(metaObj, "missionType")
+		var locations []string
+		if rawLocs, ok := displayObj["locations"].([]any); ok {
+			for _, loc := range rawLocs {
+				if s, ok := loc.(string); ok && strings.TrimSpace(s) != "" {
+					locations = append(locations, strings.TrimSpace(s))
+				}
+			}
+		}
+		iconPath := validLCUAssetPath(mission.IconImageURL)
+		if iconPath == "" {
+			iconPath = validLCUAssetPath(mediaObj["iconUrl"])
+		}
+		bgPath := validLCUAssetPath(mission.BackgroundImageURL)
+		if bgPath == "" {
+			bgPath = validLCUAssetPath(mediaObj["backgroundUrl"])
+		}
 		normalized = append(normalized, map[string]any{
-			"id": mission.ID, "title": mission.Title, "description": mission.Description, "helperText": mission.HelperText,
+			"id": mission.ID, "title": title, "description": mission.Description, "helperText": mission.HelperText,
 			"status": mission.Status, "viewed": mission.Viewed, "startAt": mission.StartTime, "endAt": mission.EndTime,
-			"seriesName": mission.SeriesName, "sequence": mission.Sequence, "objectives": objectives, "rewards": rewards,
+			"seriesName": mission.SeriesName, "sequence": mission.Sequence, "displayType": mission.DisplayType,
+			"missionType": missionType, "locations": locations, "iconUrl": iconPath, "backgroundUrl": bgPath,
+			"objectives": objectives, "rewards": rewards,
 		})
 	}
 	writeSafeJSON(w, map[string]any{"missions": normalized, "series": series, "refreshedAt": time.Now().UTC()})
@@ -775,12 +821,22 @@ func normalizeMissionObjective(raw json.RawMessage, index int) map[string]any {
 	if label == "" {
 		label = "Objective"
 	}
+	current, goal := missionObjectiveProgress(object)
 	return map[string]any{
 		"id": id, "label": label,
-		"current": rawNumber(object, "current", "currentProgress", "progress", "value", "amount"),
-		"goal":    rawNumber(object, "goal", "target", "total", "max"),
+		"current": current,
+		"goal":    goal,
 		"status":  rawString(object, "status", "state"),
 	}
+}
+
+func missionObjectiveProgress(object map[string]any) (float64, float64) {
+	if progress, ok := object["progress"].(map[string]any); ok {
+		return rawNumber(progress, "currentProgress", "current", "value"),
+			rawNumber(progress, "totalCount", "total", "goal", "target", "max")
+	}
+	return rawNumber(object, "current", "currentProgress", "progress", "value", "amount"),
+		rawNumber(object, "goal", "target", "total", "max")
 }
 
 func normalizeMissionReward(raw json.RawMessage, index int) map[string]any {
@@ -790,13 +846,16 @@ func normalizeMissionReward(raw json.RawMessage, index int) map[string]any {
 		id = fmt.Sprintf("reward-%d", index+1)
 	}
 	return map[string]any{
-		"groupId":   rawString(object, "groupId", "rewardGroupId"),
-		"itemId":    rawString(object, "itemId", "contentId"),
-		"type":      rawString(object, "type", "itemType", "rewardType"),
-		"quantity":  rawNumber(object, "quantity", "count"),
-		"fulfilled": rawBool(object, "fulfilled", "claimed"),
-		"selected":  rawBool(object, "selected"),
-		"id":        id,
+		"groupId":      rawString(object, "groupId", "rewardGroupId", "rewardGroup"),
+		"itemId":       rawString(object, "itemId", "contentId"),
+		"type":         rawString(object, "type", "itemType", "rewardType"),
+		"description":  rawString(object, "description", "name", "localizedName"),
+		"iconUrl":      validLCUAssetPath(rawString(object, "iconUrl", "smallIconUrl")),
+		"rawIconPath":  rawString(object, "iconUrl", "smallIconUrl"),
+		"quantity":     rawNumber(object, "quantity", "count"),
+		"fulfilled":    rawBool(object, "fulfilled", "claimed", "rewardFulfilled"),
+		"selected":     rawBool(object, "selected", "rewardGroupSelected"),
+		"id":           id,
 	}
 }
 

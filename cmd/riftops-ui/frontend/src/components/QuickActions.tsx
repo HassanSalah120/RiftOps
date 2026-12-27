@@ -7,7 +7,8 @@ import {
   lcuPlayAgain,
   lcuStopQueue,
 } from '../api';
-import { useLCUConnection } from './lcuConnectionContext';
+import { useLCUConnection } from '../context/lcuConnectionContext';
+import { errorMessage } from '../lib/errors';
 
 type Toast = (message: string, type?: 'info' | 'success' | 'error') => void;
 
@@ -44,8 +45,8 @@ export default function QuickActions({ onOpenQoL, showToast }: { onOpenQoL: () =
       await fn();
       showToast(success, 'success');
       await refreshConnection();
-    } catch (error: any) {
-      showToast(error?.message || 'League rejected the action.', 'error');
+    } catch (error) {
+      showToast(errorMessage(error, 'League rejected the action.'), 'error');
     } finally {
       setAction('');
     }

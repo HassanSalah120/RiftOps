@@ -30,12 +30,23 @@ type fakeClient struct {
 	benchSwaps       []int
 	rejectChampion   map[int]bool
 	suppressComplete bool
+	clashRole        string
+	clashLocked      bool
+	lobbyCreates     int
 }
 
 type fakeUpdate struct {
 	actionID  int
 	champion  int
 	completed bool
+}
+
+func (client *fakeClient) ClashRosterPosition(context.Context) (string, error) {
+	return client.clashRole, nil
+}
+
+func (client *fakeClient) ClashQueuesLocked(context.Context) (bool, error) {
+	return client.clashLocked, nil
 }
 
 func (client *fakeClient) GetGameflowPhase(context.Context) (string, error) {
@@ -61,7 +72,12 @@ func (client *fakeClient) FetchCurrentLobby(context.Context) ([]byte, error) {
 	defer client.mu.Unlock()
 	return append([]byte(nil), client.lobby...), nil
 }
-func (client *fakeClient) CreateQueueLobby(context.Context, int) error { return nil }
+func (client *fakeClient) CreateQueueLobby(context.Context, int) error {
+	client.mu.Lock()
+	client.lobbyCreates++
+	client.mu.Unlock()
+	return nil
+}
 func (client *fakeClient) CreateCustomLobby(context.Context, int, string, string, int) error {
 	return nil
 }
@@ -286,6 +302,161 @@ func TestQueueClassificationCoversCurrentArenaAndARAMModes(t *testing.T) {
 			t.Fatalf("custom ARAM queue %d kind = %q", queueID, got)
 		}
 	}
+	if got := classifyQueue(queueInfo{ID: 700}, false); got != QueueRoleBased {
+		t.Fatalf("Clash queue kind = %q", got)
+	}
+	if got := classifyQueue(queueInfo{ID: 720}, false); got != QueueARAM {
+		t.Fatalf("ARAM Clash queue kind = %q", got)
+	}
+	if got := classifyQueue(queueInfo{ID: 1300}, false); got != QueueRoleBased {
+		t.Fatalf("Swiftplay queue kind = %q", got)
+	}
+	if got := classifyQueue(queueInfo{GameMode: "SWIFTPLAY"}, false); got != QueueRoleBased {
+		t.Fatalf("Swiftplay mode kind = %q", got)
+	}
+}
+
+func TestClashUsesTheLanePickAndDoesNotSpendTheFallbackOnTheNextBan(t *testing.T) {
+	client := &fakeClient{
+		bannable: []byte(`[555,51,145]`),
+		pickable: []byte(`[40,145,202]`),
+		champSession: []byte(`{
+			"id":"clash","queueId":700,"localPlayerCellId":0,
+			"myTeam":[{"cellId":0,"assignedPosition":"BOTTOM"}],
+			"actions":[
+				[{"id":1,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"ban"}],
+				[{"id":3,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"ban"}],
+				[{"id":7,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"pick"}]
+			],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":25000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoBan = true
+	prefs.AutoPick = true
+	prefs.RoleAwarePicks = true
+	prefs.PrimaryRole = "BOTTOM"
+	prefs.PickChampionID = 40
+	prefs.BanChampionID = 555
+	prefs.FallbackBanChampionID = 51
+	prefs.BanTimingMode = "immediate"
+	prefs.PickTimingMode = "immediate"
+	prefs.RolePickPlans = map[string]qol.RolePickPlan{
+		"BOTTOM": {PickChampionID: 145, FallbackPickChampionID: 202},
+	}
+	var runtime draftRuntime
+	now := time.Now()
+	if _, _, err := runtime.step(context.Background(), client, prefs, QueueRoleless, 0, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runtime.step(context.Background(), client, prefs, QueueRoleless, 0, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runtime.step(context.Background(), client, prefs, QueueRoleless, 0, now.Add(1500*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if message, _, err := runtime.step(context.Background(), client, prefs, QueueRoleless, 0, now.Add(2*time.Second)); err != nil || !strings.Contains(message, "already locked") {
+		t.Fatalf("later Clash ban was not left alone: %v %q", err, message)
+	}
+	client.mu.Lock()
+	for _, update := range client.updates {
+		if update.champion == 51 {
+			t.Fatalf("fallback ban was spent on the next Clash slot: %#v", client.updates)
+		}
+	}
+	client.mu.Unlock()
+	// Finish the leftover ban the way the player would, then the lane pick must run.
+	client.mu.Lock()
+	var session map[string]any
+	_ = json.Unmarshal(client.champSession, &session)
+	for _, turnValue := range session["actions"].([]any) {
+		turn := turnValue.([]any)
+		action := turn[0].(map[string]any)
+		if int(action["id"].(float64)) == 3 {
+			action["completed"] = true
+			action["championId"] = 58
+		}
+	}
+	client.champSession, _ = json.Marshal(session)
+	client.mu.Unlock()
+	if _, _, err := runtime.step(context.Background(), client, prefs, QueueRoleless, 0, now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runtime.step(context.Background(), client, prefs, QueueRoleless, 0, now.Add(4*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	lockedPick := false
+	for _, update := range client.updates {
+		if update.completed && update.champion == 145 {
+			lockedPick = true
+		}
+		if update.champion == 40 {
+			t.Fatalf("Clash used the global pick: %#v", client.updates)
+		}
+	}
+	if !lockedPick {
+		t.Fatalf("Clash did not lock the lane pick: %#v", client.updates)
+	}
+}
+
+func TestClashRosterLaneWinsWhenChampSelectHasNoSeat(t *testing.T) {
+	client := &fakeClient{
+		clashRole: "UTILITY",
+		pickable:  []byte(`[11,145]`),
+		champSession: []byte(`{
+			"id":"clash-seat","queueId":700,"localPlayerCellId":0,
+			"myTeam":[{"cellId":0,"assignedPosition":""}],
+			"actions":[[{"id":7,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"pick"}]],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":25000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoPick = true
+	prefs.RoleAwarePicks = true
+	prefs.PrimaryRole = "BOTTOM"
+	prefs.PickChampionID = 40
+	prefs.PickTimingMode = "immediate"
+	prefs.RolePickPlans = map[string]qol.RolePickPlan{
+		"BOTTOM":  {PickChampionID: 145},
+		"UTILITY": {PickChampionID: 11},
+	}
+	var runtime draftRuntime
+	if _, _, err := runtime.step(context.Background(), client, prefs, QueueRoleless, 700, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runtime.step(context.Background(), client, prefs, QueueRoleless, 700, time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	for _, update := range client.updates {
+		if update.completed && update.champion == 11 {
+			return
+		}
+		if update.champion == 145 || update.champion == 40 {
+			t.Fatalf("roster lane was ignored: %#v", client.updates)
+		}
+	}
+	t.Fatalf("utility plan was not locked: %#v", client.updates)
+}
+
+func TestFullAutoRefusesAnotherQueueWhileClashLocksTheClient(t *testing.T) {
+	client := &fakeClient{
+		clashLocked: true,
+		queues:      []byte(`[{"id":420,"name":"Ranked Solo","gameMode":"CLASSIC","mapId":11}]`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.SelectedQueue = 420
+	service := New(nil, nil)
+	err := service.ensureLobby(context.Background(), "run", client, prefs, &runState{})
+	if err == nil || !strings.Contains(err.Error(), "Clash") {
+		t.Fatalf("expected a Clash lock, got %v", err)
+	}
+	if client.lobbyCreates != 0 {
+		t.Fatalf("lobby was created while Clash held the client: %d", client.lobbyCreates)
+	}
 }
 
 func TestARAMPlaceholderBanNeverUsesGlobalBanPlan(t *testing.T) {
@@ -417,7 +588,7 @@ func TestARAMAutoPickOffDoesNotSwapBench(t *testing.T) {
 	}
 	prefs := qol.DefaultPlayFlowPreferences()
 	prefs.AutoPick = false
-	prefs.ARAMChampionPriority = []int{40, 53}
+	prefs.ARAMChampionPriority = nil
 	var runtime draftRuntime
 	message, _, err := runtime.step(context.Background(), client, prefs, QueueCustom, 3210, time.Now())
 	if err != nil {
@@ -429,7 +600,183 @@ func TestARAMAutoPickOffDoesNotSwapBench(t *testing.T) {
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	if len(client.benchSwaps) != 0 {
-		t.Fatalf("bench swap ran with auto-pick disabled: %#v", client.benchSwaps)
+		t.Fatalf("bench swap ran without an ARAM list: %#v", client.benchSwaps)
+	}
+}
+
+func TestARAMListSwapsWhenAutoPickIsOff(t *testing.T) {
+	client := &fakeClient{
+		champSession: []byte(`{
+			"id":"aram-list-off","queueId":3210,"localPlayerCellId":0,
+			"actions":[],"myTeam":[{"cellId":0,"championId":53}],
+			"benchChampions":[{"championId":40}]
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoPick = false
+	prefs.ARAMChampionPriority = []int{40, 53}
+	var runtime draftRuntime
+	message, _, err := runtime.step(context.Background(), client, prefs, QueueCustom, 3210, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(message, "assigned") {
+		t.Fatalf("message = %q, want the assigned champion left in place", message)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.benchSwaps) != 0 {
+		t.Fatalf("bench swap ran with auto-pick off: %#v", client.benchSwaps)
+	}
+}
+
+func TestARAMPriorityLocksWhenAutoPickIsOff(t *testing.T) {
+	client := &fakeClient{
+		subset: []byte(`[53,40]`),
+		champSession: []byte(`{
+			"id":"aram-cards-off","queueId":3210,"localPlayerCellId":0,
+			"actions":[[{"id":3,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"pick"}]],
+			"myTeam":[{"cellId":0,"championId":0}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":30000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoPick = false
+	prefs.ARAMChampionPriority = []int{40, 53}
+	var runtime draftRuntime
+	message, _, err := runtime.step(context.Background(), client, prefs, QueueCustom, 3210, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(message, "Auto-pick is off") {
+		t.Fatalf("message = %q", message)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.updates) != 0 {
+		t.Fatalf("ARAM locked a card with auto-pick off: %#v", client.updates)
+	}
+}
+
+func TestLanePlanFallsBackToTheGlobalPickWhenTheLaneChampionsAreTaken(t *testing.T) {
+	client := &fakeClient{
+		pickable: []byte(`[40]`),
+		champSession: []byte(`{
+			"id":"lane-taken","queueId":420,"localPlayerCellId":0,
+			"actions":[[{"id":8,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"pick"}]],
+			"myTeam":[{"cellId":0,"assignedPosition":"BOTTOM","championId":0,"championPickIntent":0}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":20000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoPick = true
+	prefs.RoleAwarePicks = true
+	prefs.PickChampionID = 40
+	prefs.RolePickPlans = map[string]qol.RolePickPlan{"BOTTOM": {PickChampionID: 145, FallbackPickChampionID: 202}}
+	var runtime draftRuntime
+	if _, _, err := runtime.step(context.Background(), client, prefs, QueueRoleBased, 420, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.updates) == 0 || client.updates[0].champion != 40 {
+		t.Fatalf("taken lane plan did not use the global pick: %#v", client.updates)
+	}
+}
+
+func TestEmptyRolePlanFallsBackToTheGlobalPick(t *testing.T) {
+	client := &fakeClient{
+		pickable: []byte(`[40,37]`),
+		champSession: []byte(`{
+			"id":"empty-lane-plan","queueId":700,"gameMode":"CLASSIC","mapId":11,"localPlayerCellId":0,
+			"actions":[[{"id":8,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"pick"}]],
+			"myTeam":[{"cellId":0,"assignedPosition":"BOTTOM","championId":0,"championPickIntent":0}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":20000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoPick = true
+	prefs.RoleAwarePicks = true
+	prefs.PickChampionID = 40
+	prefs.FallbackPickChampionID = 37
+	prefs.RolePickPlans = map[string]qol.RolePickPlan{"BOTTOM": {}}
+	var runtime draftRuntime
+	if _, _, err := runtime.step(context.Background(), client, prefs, QueueRoleBased, 700, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.updates) == 0 || client.updates[0].champion != 40 {
+		t.Fatalf("empty lane plan did not use the global pick: %#v", client.updates)
+	}
+}
+
+func TestArenaHighlightedCardStillLocksBravery(t *testing.T) {
+	client := &fakeClient{
+		subset: []byte(`[22,69]`),
+		champSession: []byte(`{
+			"id":"arena-pre-highlight","queueId":1750,"gameMode":"CHERRY","mapId":30,"localPlayerCellId":0,
+			"actions":[[{"id":31,"actorCellId":0,"championId":69,"completed":false,"isInProgress":true,"type":"pick"}]],
+			"myTeam":[{"cellId":0,"championPickIntent":69}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":20000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoPick = true
+	prefs.ArenaPickPriority = []qol.ArenaPriorityItem{{Type: "bravery"}}
+	var runtime draftRuntime
+	message, _, err := runtime.step(context.Background(), client, prefs, QueueArena, 1750, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(message, "Manual champion") {
+		t.Fatalf("pre-highlighted Arena card paused Bravery: %q", message)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	locked := false
+	for _, update := range client.updates {
+		if update.completed && update.champion == arenaBraveryChampionID {
+			locked = true
+		}
+	}
+	if !locked {
+		t.Fatalf("Bravery was not locked over the highlighted card: %#v", client.updates)
+	}
+}
+
+func TestSkippedDraftReasonIsRecordedOnce(t *testing.T) {
+	client := &fakeClient{
+		champSession: []byte(`{
+			"id":"skip-once","queueId":420,"localPlayerCellId":0,
+			"actions":[[{"id":9,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"pick"}]],
+			"myTeam":[{"cellId":0,"assignedPosition":"BOTTOM"}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":20000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoPick = false
+	prefs.PickChampionID = 40
+	var runtime draftRuntime
+	for range 2 {
+		message, _, err := runtime.step(context.Background(), client, prefs, QueueRoleBased, 420, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(message, "Auto-pick is off") {
+			t.Fatalf("message = %q", message)
+		}
+	}
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	blocked := 0
+	for _, event := range runtime.events {
+		if event.Type == EventFailedOrBlocked && strings.Contains(event.Reason, "Auto-pick is off") {
+			blocked++
+		}
+	}
+	if blocked != 1 {
+		t.Fatalf("blocked events = %d, want one skip reason", blocked)
 	}
 }
 
@@ -447,6 +794,19 @@ func TestGameflowQueueMetadataUsesNestedLiveQueue(t *testing.T) {
 	}
 	if got := classifyQueue(queue, false); got != QueueArena {
 		t.Fatalf("live queue kind = %q, want Arena", got)
+	}
+}
+
+func TestGameflowQueueMetadataUsesQueueObject(t *testing.T) {
+	client := &fakeClient{gameflowSession: []byte(`{
+		"gameData":{"isCustomGame":false,"queue":{"id":1750,"name":"Arena 3x6","gameMode":"CHERRY","mapId":30}}
+	}`)}
+	queue, ok := fetchGameflowQueue(context.Background(), client)
+	if !ok {
+		t.Fatal("expected queue object metadata")
+	}
+	if queue.ID != 1750 || queue.GameMode != "CHERRY" || queue.MapID != 30 || queue.Name != "Arena 3x6" {
+		t.Fatalf("queue = %#v", queue)
 	}
 }
 
@@ -688,6 +1048,347 @@ func TestDraftNeverOverwritesManualHover(t *testing.T) {
 	}
 	if len(client.updates) != 0 {
 		t.Fatalf("manual hover was overwritten: %#v", client.updates)
+	}
+}
+
+func TestRejectedHoverBeforeTurnDoesNotStopTheDraft(t *testing.T) {
+	client := &fakeClient{
+		bannable:       []byte(`[555]`),
+		rejectChampion: map[int]bool{555: true},
+		champSession: []byte(`{
+			"id":"draft-retry-hover","queueId":420,"localPlayerCellId":0,
+			"actions":[[{"id":2,"actorCellId":0,"championId":0,"completed":false,"isInProgress":false,"type":"ban"}]],
+			"myTeam":[{"cellId":0,"assignedPosition":"UTILITY"}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":20000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoBan = true
+	prefs.BanChampionID = 555
+	var runtime draftRuntime
+	message, _, err := runtime.step(context.Background(), client, prefs, QueueRoleBased, 420, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(message, "waiting for League to start this turn") {
+		t.Fatalf("message = %q", message)
+	}
+	if runtime.attempt.mutationBlocked {
+		t.Fatal("an early rejected hover permanently stopped the turn")
+	}
+
+	client.mu.Lock()
+	client.rejectChampion = nil
+	var session map[string]any
+	if err := json.Unmarshal(client.champSession, &session); err != nil {
+		client.mu.Unlock()
+		t.Fatal(err)
+	}
+	session["actions"].([]any)[0].([]any)[0].(map[string]any)["isInProgress"] = true
+	client.champSession, _ = json.Marshal(session)
+	client.mu.Unlock()
+
+	if _, _, err := runtime.step(context.Background(), client, prefs, QueueRoleBased, 420, time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.updates) < 2 || client.updates[len(client.updates)-1].champion != 555 {
+		t.Fatalf("hover was not retried: %#v", client.updates)
+	}
+}
+
+func TestAssistDraftSkipsAnEmptyDefaultPlan(t *testing.T) {
+	client := &fakeClient{
+		phase:    "ChampSelect",
+		pickable: []byte(`[40]`),
+		champSession: []byte(`{
+			"id":"assist-empty","queueId":420,"localPlayerCellId":0,
+			"actions":[[{"id":4,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"pick"}]],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":20000}
+		}`),
+	}
+	service := New(func() Client { return client }, qol.DefaultPlayFlowPreferences)
+	service.assistDraftOnce(context.Background())
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.updates) != 0 {
+		t.Fatalf("empty default plan hovered a champion: %#v", client.updates)
+	}
+}
+
+func TestAssistDraftUsesSavedPickOutsideFullAuto(t *testing.T) {
+	client := &fakeClient{
+		phase:    "ChampSelect",
+		pickable: []byte(`[40,37]`),
+		champSession: []byte(`{
+			"id":"assist-pick","queueId":420,"localPlayerCellId":0,
+			"actions":[[{"id":4,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"pick"}]],
+			"myTeam":[{"cellId":0,"assignedPosition":"UTILITY"}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":20000}
+		}`),
+	}
+	service := New(func() Client { return client }, func() qol.PlayFlowPreferences {
+		prefs := qol.DefaultPlayFlowPreferences()
+		prefs.AutoPick = true
+		prefs.PickChampionID = 40
+		return prefs
+	})
+	service.assistDraftOnce(context.Background())
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.updates) != 1 || client.updates[0].champion != 40 || client.updates[0].completed {
+		t.Fatalf("assist updates = %#v", client.updates)
+	}
+}
+
+func TestAssistDraftUsesARAMPriorityInsteadOfRankedPlan(t *testing.T) {
+	client := &fakeClient{
+		phase:    "ChampSelect",
+		pickable: []byte(`[999]`),
+		subset:   []byte(`[53,40]`),
+		champSession: []byte(`{
+			"id":"assist-aram","queueId":450,"gameMode":"ARAM","mapId":12,"localPlayerCellId":0,
+			"actions":[[{"id":3,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"pick"}]],
+			"myTeam":[{"cellId":0,"championId":0}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":20000}
+		}`),
+	}
+	service := New(func() Client { return client }, func() qol.PlayFlowPreferences {
+		prefs := qol.DefaultPlayFlowPreferences()
+		prefs.AutoPick = true
+		prefs.PickChampionID = 999
+		prefs.ARAMChampionPriority = []int{40, 53}
+		return prefs
+	})
+	service.assistDraftOnce(context.Background())
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.updates) == 0 || client.updates[0].champion != 40 {
+		t.Fatalf("ARAM assist updates = %#v, want card 40", client.updates)
+	}
+}
+
+func TestARAMDoesNotLockAnUnlistedCard(t *testing.T) {
+	client := &fakeClient{
+		subset: []byte(`[53,22]`),
+		champSession: []byte(`{
+			"id":"aram-unlisted","queueId":450,"gameMode":"ARAM","mapId":12,"localPlayerCellId":0,
+			"actions":[[{"id":3,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"pick"}]],
+			"myTeam":[{"cellId":0,"championId":0}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":20000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoPick = true
+	prefs.PickChampionID = 40
+	prefs.ARAMChampionPriority = []int{40}
+	var runtime draftRuntime
+	message, _, err := runtime.step(context.Background(), client, prefs, QueueARAM, 450, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(message, "preferred ARAM") {
+		t.Fatalf("message = %q", message)
+	}
+	if len(client.updates) != 0 {
+		t.Fatalf("unlisted ARAM card was locked: %#v", client.updates)
+	}
+}
+
+func TestAssistDraftUsesArenaChampionInsteadOfRankedPlan(t *testing.T) {
+	client := &fakeClient{
+		phase:    "ChampSelect",
+		pickable: []byte(`[40]`),
+		subset:   []byte(`[22,103]`),
+		champSession: []byte(`{
+			"id":"assist-arena","queueId":1750,"gameMode":"CHERRY","mapId":30,"localPlayerCellId":0,
+			"actions":[[{"id":4,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"pick"}]],
+			"myTeam":[{"cellId":0,"championPickIntent":0}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":12000}
+		}`),
+	}
+	service := New(func() Client { return client }, func() qol.PlayFlowPreferences {
+		prefs := qol.DefaultPlayFlowPreferences()
+		prefs.AutoPick = true
+		prefs.PickChampionID = 40
+		prefs.ArenaPickPriority = []qol.ArenaPriorityItem{{Type: "champion", ChampionID: 103}, {Type: "firstAvailable"}}
+		return prefs
+	})
+	service.assistDraftOnce(context.Background())
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.updates) == 0 || client.updates[0].champion != 103 {
+		t.Fatalf("Arena assist updates = %#v, want champion 103", client.updates)
+	}
+}
+
+func TestArenaFirstAvailableAloneDoesNotLock(t *testing.T) {
+	client := &fakeClient{
+		subset: []byte(`[22,103]`),
+		champSession: []byte(`{
+			"id":"arena-default","queueId":1750,"gameMode":"CHERRY","mapId":30,"localPlayerCellId":0,
+			"actions":[[{"id":4,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"pick"}]],
+			"myTeam":[{"cellId":0,"championPickIntent":0}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":12000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoPick = true
+	prefs.PickChampionID = 40
+	prefs.ArenaPickPriority = []qol.ArenaPriorityItem{{Type: "firstAvailable"}}
+	var runtime draftRuntime
+	message, _, err := runtime.step(context.Background(), client, prefs, QueueArena, 1750, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(message, "No Arena priority") {
+		t.Fatalf("message = %q", message)
+	}
+	if len(client.updates) != 0 {
+		t.Fatalf("default Arena row locked a champion: %#v", client.updates)
+	}
+}
+
+func TestArenaBraveryStaysManualWhenAutoPickIsOff(t *testing.T) {
+	client := &fakeClient{
+		subset: []byte(`[22,103]`),
+		champSession: []byte(`{
+			"id":"arena-bravery-off","queueId":1750,"gameMode":"CHERRY","mapId":30,"localPlayerCellId":0,
+			"actions":[[{"id":31,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"pick"}]],
+			"myTeam":[{"cellId":0,"championPickIntent":0}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":20000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoPick = false
+	prefs.PickChampionID = 40
+	prefs.ArenaPickPriority = []qol.ArenaPriorityItem{{Type: "bravery"}}
+	var runtime draftRuntime
+	message, _, err := runtime.step(context.Background(), client, prefs, QueueArena, 1750, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(message, "Auto-pick is off") {
+		t.Fatalf("message = %q", message)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.updates) != 0 {
+		t.Fatalf("Bravery locked with auto-pick off: %#v", client.updates)
+	}
+}
+
+func TestArenaBanWithoutASavedChampionLeavesTheHoverAlone(t *testing.T) {
+	client := &fakeClient{
+		bannable: []byte(`[69,22]`),
+		champSession: []byte(`{
+			"id":"arena-empty-ban","queueId":1750,"gameMode":"CHERRY","mapId":30,"localPlayerCellId":0,
+			"actions":[[{"id":13,"actorCellId":0,"championId":69,"completed":false,"isInProgress":true,"type":"ban"}]],
+			"myTeam":[{"cellId":0}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":20000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoBan = true
+	prefs.BanChampionID = 0
+	prefs.FallbackBanChampionID = 0
+	var runtime draftRuntime
+	message, _, err := runtime.step(context.Background(), client, prefs, QueueArena, 1750, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(message, "Manual champion") || strings.Contains(message, "Neither configured") {
+		t.Fatalf("empty Arena ban was treated as a failed plan: %q", message)
+	}
+	if len(client.updates) != 0 {
+		t.Fatalf("empty Arena ban submitted a champion: %#v", client.updates)
+	}
+}
+
+func TestDraftBanUsesSavedChampionWhenCatalogueIsSentinel(t *testing.T) {
+	client := &fakeClient{
+		bannable: []byte(`[-1]`),
+		champSession: []byte(`{
+			"id":"draft-ban-sentinel","queueId":440,"localPlayerCellId":0,
+			"actions":[[{"id":5,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"ban"}]],
+			"myTeam":[{"cellId":0,"assignedPosition":"BOTTOM"}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":25000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoBan = true
+	prefs.BanChampionID = 555
+	prefs.FallbackBanChampionID = 51
+	prefs.BanTimingMode = "immediate"
+	var runtime draftRuntime
+	message, _, err := runtime.step(context.Background(), client, prefs, QueueRoleBased, 440, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.updates) == 0 || client.updates[0].champion != 555 {
+		t.Fatalf("sentinel ban catalogue did not use the saved ban: message=%q updates=%#v", message, client.updates)
+	}
+}
+
+func TestDraftBanLocksSavedHoverInsteadOfPausing(t *testing.T) {
+	client := &fakeClient{
+		bannable: []byte(`[-1]`),
+		champSession: []byte(`{
+			"id":"draft-ban-hovered","queueId":440,"localPlayerCellId":0,
+			"actions":[[{"id":5,"actorCellId":0,"championId":555,"completed":false,"isInProgress":true,"type":"ban"}]],
+			"myTeam":[{"cellId":0,"assignedPosition":"BOTTOM"}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":25000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoBan = true
+	prefs.BanChampionID = 555
+	prefs.BanTimingMode = "immediate"
+	var runtime draftRuntime
+	message, _, err := runtime.step(context.Background(), client, prefs, QueueRoleBased, 440, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.ToLower(message), "manual") {
+		t.Fatalf("saved ban hover was treated as manual: %q", message)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.updates) == 0 || !client.updates[len(client.updates)-1].completed || client.updates[len(client.updates)-1].champion != 555 {
+		t.Fatalf("saved ban hover was not locked: message=%q updates=%#v", message, client.updates)
+	}
+}
+
+func TestArenaBanLocksInsteadOfUsingThePickLocker(t *testing.T) {
+	client := &fakeClient{
+		bannable: []byte(`[-1]`),
+		champSession: []byte(`{
+			"id":"arena-ban","queueId":1750,"gameMode":"CHERRY","mapId":30,"localPlayerCellId":0,
+			"actions":[[{"id":5,"actorCellId":0,"championId":0,"completed":false,"isInProgress":true,"type":"ban"}]],
+			"myTeam":[{"cellId":0}],
+			"timer":{"phase":"BAN_PICK","adjustedTimeLeftInPhase":25000}
+		}`),
+	}
+	prefs := qol.DefaultPlayFlowPreferences()
+	prefs.AutoBan = true
+	prefs.BanChampionID = 555
+	prefs.FallbackBanChampionID = 51
+	prefs.BanTimingMode = "immediate"
+	var runtime draftRuntime
+	if _, _, err := runtime.step(context.Background(), client, prefs, QueueArena, 1750, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	message, _, err := runtime.step(context.Background(), client, prefs, QueueArena, 1750, time.Now().Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.updates) < 2 || client.updates[0].completed || client.updates[0].champion != 555 || !client.updates[len(client.updates)-1].completed || client.updates[len(client.updates)-1].champion != 555 {
+		t.Fatalf("arena ban was not locked: message=%q updates=%#v", message, client.updates)
 	}
 }
 

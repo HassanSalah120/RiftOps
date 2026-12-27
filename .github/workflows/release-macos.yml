@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Target release tag (for example v2.8.0)
+        description: Target release tag (for example v2.11.0)
         required: true
         type: string
 
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   package-macos:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
 
     steps:
@@ -57,7 +57,7 @@ jobs:
         run: go install fyne.io/tools/cmd/fyne@v1.7.2
 
       - name: Build signed-identity-free macOS ZIP
-        run: bash ./scripts/build-macos.sh "${{ steps.release.outputs.version }}" "${{ github.run_number }}"
+        run: go run ./cmd/build macos --version "${{ steps.release.outputs.version }}" --build "${{ github.run_number }}"
 
       - name: Preserve macOS ZIP as a workflow artifact
         uses: actions/upload-artifact@v4
@@ -74,5 +74,5 @@ jobs:
         run: |
           tag="${{ steps.release.outputs.tag }}"
           gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1 || \
-          gh release create "$tag" --title "RiftOps $tag" --generate-notes --repo "${{ github.repository }}" || true
+          gh release create "$tag" --title "RiftOps $tag" --draft --generate-notes --repo "${{ github.repository }}" || true
           gh release upload "$tag" dist/RiftOps-macOS.zip dist/RiftOps-macOS.zip.sha256 --clobber --repo "${{ github.repository }}"

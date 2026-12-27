@@ -1,0 +1,1368 @@
+/* Shared desktop and companion surfaces */
+:root {
+  --accent-rgb: 235, 192, 116;
+  --accent-deep-rgb: 173, 120, 47;
+  --accent-soft-rgb: 255, 224, 163;
+  --ro-sans: 'Manrope Variable', 'Segoe UI', sans-serif;
+  --ro-font-display: Georgia, 'Times New Roman', serif;
+  --ro-font-body: var(--ro-sans);
+  --ro-bg-base: #07151e;
+  --ro-chrome-bg: #051119;
+  --ro-chrome-border: #a8c8dd22;
+  --ro-panel-bg: #0b202c;
+  --ro-panel-border: #aac9dc24;
+  --ro-panel-shadow: none;
+  --ro-overlay-bg: #0a1c28;
+  --ro-overlay-border: #b4d4e631;
+  --ro-overlay-shadow: 0 18px 54px #0009;
+  --ro-accent-grad: linear-gradient(#ffe398, #d9aa57);
+  --ro-accent-grad-hover: linear-gradient(#ffebba, #edbf6b);
+  --ro-progress-grad: linear-gradient(90deg, #c08f40, #ffe6a4);
+  --ro-accent-pill: linear-gradient(90deg, #edc5781c, #ebc47804);
+  --ro-accent-border: #efc77e66;
+  --ro-on-gold: #17150f;
+  --ro-text-primary: #fff7e8;
+  --ro-text-secondary: #bdd0db;
+  --ro-text-tertiary: #9eb4c2;
+  --ro-hairline: #a8c8dd24;
+  --ro-status-win: #10b981;
+  --ro-status-loss: #f43f5e;
+  --ro-brass: var(--color-primary);
+  --ro-gold: var(--color-primary);
+  --ro-gold-bright: var(--color-primary-bright);
+  --ro-gold-hover: var(--color-primary-bright);
+}
+
+/* Global Typography & Transparent Canvas Shell */
+html {
+  background-color: var(--ro-bg-base);
+  color: var(--ro-text-primary);
+  font-family: var(--ro-sans);
+}
+
+body,
+#root {
+  background: transparent;
+  background-color: transparent;
+  color: var(--ro-text-primary);
+  font-family: var(--ro-sans);
+}
+
+body {
+  background-image: none;
+}
+
+body::before {
+  opacity: 0;
+  display: none;
+}
+
+/* Headings */
+h1,
+h2,
+h3,
+h4,
+.font-display,
+.page-header__copy h1,
+.ro-section__header h2,
+.live-session__panel h2,
+.live-stage h1,
+.clash-board h2,
+.play-stage h2,
+.collection-detail h2,
+.home-hero__title,
+.progress-summary__item strong,
+.workspace-loading__card strong {
+  font-family: var(--ro-sans);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: #f8fafc;
+}
+
+/* Tabular numerals across telemetry */
+.tabular-nums,
+.ro-session-latency,
+.ro-history-kpi strong,
+.ro-match-kda__score,
+.ro-match-stats,
+.ro-glass-select__trigger-badge,
+.ro-glass-select__badge,
+.progress-summary__item strong,
+.loot-resource strong,
+.live-telemetry-cell strong,
+.active-game-dashboard__summary strong,
+.active-game-dashboard__summary span {
+  font-variant-numeric: tabular-nums;
+}
+
+.ro-ambient-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
+  background: var(--ro-bg-base);
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+.ro-ambient-splash {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
+  object-fit: cover;
+  object-position: 65% 22%;
+  filter: blur(24px) saturate(70%);
+  transform: scale(1.06) translateZ(0);
+  backface-visibility: hidden;
+  opacity: 0.13;
+}
+.ro-ambient-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 72% 0%, #17405755, transparent 64%),
+    linear-gradient(#07151ecc, #06131c 90%);
+}
+
+/* Frameless Window Root */
+.riftops-window,
+.riftops-window--topshell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: transparent;
+  background-color: transparent;
+}
+
+.riftops-window--topshell > main,
+.ro-shell-body,
+#riftops-main,
+.home-workspace,
+.page-content {
+  position: relative;
+  z-index: 10;
+  background: transparent;
+  background-color: transparent;
+}
+
+/* Navigation and desktop controls */
+.ro-top-chrome {
+  position: relative;
+  z-index: 40;
+  flex: none;
+  background: var(--ro-chrome-bg);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  border-bottom: 1px solid var(--ro-chrome-border);
+}
+.ro-command-bar {
+  height: 66px;
+  padding-inline: 22px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.ro-brand {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 22px;
+  letter-spacing: -.055em;
+  color: var(--ro-text-primary);
+}
+.ro-brand strong { font-weight: 800; }
+.ro-command-bar .ro-brand { width: calc(var(--rail) - 10px); flex: none; }
+.ro-command-bar :is(button, a, input, select), .ro-no-drag { -webkit-app-region: no-drag; }
+.ro-header-search {
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 230px;
+  max-width: 330px;
+  min-width: 120px;
+  height: 37px;
+  padding: 0 11px;
+  border-radius: 10px;
+  background: #ffffff08;
+  border: 1px solid #ffffff10;
+  color: var(--ro-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+.ro-header-search svg { width: 16px; height: 16px; color: inherit; }
+.ro-header-search kbd { background: transparent; color: inherit; }
+.ro-header-search:hover { background: #ffffff10; }
+.ro-tools { margin-inline-start: auto; }
+.ro-header-capsule { display: flex; gap: 4px; }
+.ro-header-capsule button { width: 36px; height: 36px; border-radius: 10px; }
+.ro-header-capsule svg { width: 19px; height: 19px; }
+.ro-header-capsule button[aria-expanded="true"] { background: var(--ro-accent-pill); color: var(--color-primary); }
+.ro-header-capsule .ro-unread { background: #ffba87; color: #251b15; top: 0; right: 0; }
+.ro-tools [aria-label="Window controls"] button { width: 32px; height: 32px; }
+.ro-tools [title="Quick Account Switcher"] { height: 36px; box-shadow: none; background: transparent; }
+.ro-tools [title="Quick Account Switcher"] > div:first-child { border-radius: 50%; width: 24px; height: 24px; }
+.riftops-window { --rail: 214px; }
+.ro-sidebar {
+  width: var(--rail);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--ro-chrome-bg);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  border-inline-end: 1px solid var(--ro-chrome-border);
+  z-index: 25;
+}
+.ro-sidebar__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 23px 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 25px;
+}
+.ro-sidebar__heading {
+  padding: 0 12px 8px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .15em;
+  text-transform: uppercase;
+  color: var(--ro-text-tertiary);
+}
+.ro-sidebar__group, .ro-sidebar__footer { display: grid; gap: 3px; }
+.ro-sidebar__footer { border-top: 1px solid var(--ro-hairline); padding: 13px 14px; }
+.ro-sidebar__item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 42px;
+  padding: 0 13px;
+  border-radius: 10px;
+  color: var(--ro-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+.ro-sidebar__icon { width: 18px; height: 18px; stroke-width: 1.7; }
+.ro-sidebar__item:hover { background: #ffffff08; color: white; }
+.ro-sidebar__item.is-active { color: var(--color-primary-bright); background: var(--ro-accent-pill); font-weight: 800; }
+.ro-sidebar__item.is-active svg { color: var(--color-primary); stroke-width: 2.2; }
+.ro-sidebar__item.is-active::after { content: ''; width: 5px; height: 5px; border-radius: 100%; background: var(--color-primary); }
+.riftops-compact .ro-command-bar { height: 50px; }
+.riftops-compact .ro-sidebar__item { height: 34px; }
+.riftops-compact .riftops-window { --rail: 185px; }
+@media (max-height: 780px) {
+  .ro-sidebar__item { height: 36px; }
+  .ro-sidebar__scroll { gap: 14px; padding-block: 14px; }
+  .ro-sidebar__footer { padding-block: 8px; }
+}
+@media (min-width: 768px) and (max-width: 1100px) {
+  .riftops-window { --rail: 182px; }
+  .ro-sidebar__scroll, .ro-sidebar__footer { padding-inline: 8px; }
+  .ro-sidebar__item { gap: 8px; padding-inline: 10px; }
+}
+@media (min-width: 1024px) and (max-width: 1190px) {
+  .ro-header-search kbd, .ro-session-latency, .ro-tools [title="Quick Account Switcher"] > div:nth-child(2) { display: none; }
+}
+@media (max-width: 767px) {
+  .ro-sidebar { display: none; }
+  .ro-command-bar { padding-inline: 15px; height: 56px; }
+  .ro-command-bar .ro-brand { font-size: 19px; width: auto; }
+  .ro-header-capsule button { width: 40px; height: 40px; }
+}
+
+/* Session Pills in Top Bar */
+.ro-session-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: none;
+  color: var(--ro-text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.ro-session-pill:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.10);
+  border-color: rgba(var(--accent-rgb), 0.35);
+}
+
+.ro-session-pill--ghost {
+  background: var(--ro-accent-pill);
+  border-color: var(--ro-accent-border);
+  color: #f8fafc;
+}
+
+.ro-session-pill--live {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+}
+
+.ro-session-pill--danger {
+  border-color: rgba(248, 113, 113, 0.42);
+  background: rgba(248, 113, 113, 0.14);
+  color: #fecaca;
+}
+
+.ro-session-latency {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: var(--font-mono, Consolas, monospace);
+  font-size: 10px;
+  color: var(--ro-text-secondary);
+}
+
+/* ─── Primary Frosted Glass Surfaces (`GlassPanel`) ─── */
+.ro-glass-panel,
+.ro-panel,
+.ro-card,
+.glass-card,
+.ro-section,
+.ro-empty,
+.ro-workspace-switcher,
+.live-session__panel,
+.live-pipeline-bar,
+.live-stage,
+.live-glass-card,
+.live-command__bar,
+.active-game-dashboard,
+.active-game-dashboard__team,
+.active-game-dashboard__events,
+.ro-history-overview,
+.ro-history-filters,
+.ro-match-card,
+.ro-match-detail,
+.ro-match-team,
+.play-panel,
+.play-ledger,
+.skin-vault-summary,
+.skin-vault-filters,
+.skin-vault-toolbar,
+.skin-vault-group,
+.skin-vault-card,
+.collection-detail,
+.profile-studio-page__workspace,
+.progress-summary,
+.progress-surface,
+.progress-reward-grant,
+.progress-champion-card,
+.social-directory-surface,
+.social-rail-section,
+.qol-hero,
+.qol-task-group,
+.remote-page__layout > .ro-section,
+.remote-page__layout > .remote-access,
+.workflow-disclosure,
+.loadout-rename {
+  position: relative;
+  background: var(--ro-panel-bg);
+  border: 1px solid var(--ro-panel-border);
+  border-radius: 10px;
+  box-shadow: var(--ro-panel-shadow);
+}
+
+.ro-card,
+.ro-match-card,
+.skin-vault-card,
+.progress-champion-card {
+  transition: transform 150ms ease, border-color 150ms ease, background 150ms ease;
+}
+
+.ro-card:hover,
+.ro-match-card:hover,
+.skin-vault-card:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.082) 0%, rgba(255, 255, 255, 0.026) 100%);
+  border-color: rgba(var(--accent-rgb), 0.30);
+}
+
+.ro-card.is-selected {
+  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.14) 0%, rgba(var(--accent-deep-rgb), 0.04) 100%);
+  border-color: rgba(var(--accent-rgb), 0.45);
+}
+
+/* ─── Elevated Overlays, Modals & Popovers (`GlassOverlay`) ─── */
+.ro-glass-overlay,
+.ro-glass-modal,
+.ro-inspector-glass,
+.ro-glass-elevated,
+.ro-inspector,
+.skin-vault-preview,
+.command-palette,
+.notification-center,
+.riftops-toast,
+.rune-editor,
+.play-rules-modal,
+.play-flow__drawer,
+.play-flow__queue-menu,
+.play-flow__priority-search-results,
+.play-flow__build-results,
+.workspace-menu,
+.hextech-modal,
+.accounts-modal {
+  background: var(--ro-overlay-bg);
+  backdrop-filter: blur(22px) saturate(135%);
+  -webkit-backdrop-filter: blur(22px) saturate(135%);
+  border: 1px solid var(--ro-overlay-border);
+  border-radius: 16px;
+  box-shadow: var(--ro-overlay-shadow);
+}
+
+.play-rules-modal__header,
+.play-rules-modal__footer {
+  background: rgba(0, 0, 0, 0.72);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.ro-splash-fade {
+  display: none;
+}
+
+/* Subtle Tonal Subtiles (Zero Nested Box Fatigue) */
+.ro-subtile {
+  background: rgba(255, 255, 255, 0.036);
+  border: 0;
+  transition: background-color 140ms ease;
+}
+
+.ro-subtile:hover {
+  background: rgba(255, 255, 255, 0.068);
+}
+
+/* Inner list rows inside GlassPanels -> horizontal hairlines + hover wash */
+.ro-match-row + .ro-match-row,
+.ro-score-row + .ro-score-row,
+.progress-mission-row,
+.qol-switch-row,
+.social-friend-row,
+.social-center-page__friend,
+.loot-material-list > button,
+.active-game-dashboard__player,
+.settings-preference {
+  border-radius: 10px;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: transparent;
+  box-shadow: none;
+}
+
+.progress-mission-row:hover,
+.qol-switch-row:hover,
+.social-friend-row:hover,
+.social-center-page__friend:hover,
+.loot-material-list > button:hover,
+.active-game-dashboard__player:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ro-history-kpi,
+.live-telemetry-cell,
+.ro-combat-card,
+.ro-detail-kpi,
+.ro-match-detail__banner,
+.play-summary-chip,
+.play-draft-row {
+  background: rgba(255, 255, 255, 0.032);
+  border: 0;
+  box-shadow: none;
+}
+
+/* ─── Shared Primary Action Buttons & Toggles ─── */
+.ro-hex-btn.ro-hex-btn--primary,
+.ro-btn-primary,
+.ro-btn-gold,
+.btn-primary,
+.live-session__action:not(.is-quiet):not(.is-danger),
+.qol-primary-action.tone-gold,
+.play-start-btn:not(.is-searching),
+.first-run__primary,
+.accounts-modal__btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--ro-accent-grad);
+  color: var(--ro-on-gold);
+  font-weight: 700;
+  border: 1px solid rgba(var(--accent-soft-rgb), 0.24);
+  border-radius: 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  transition: background 140ms ease, box-shadow 140ms ease, transform 120ms ease;
+}
+
+.ro-hex-btn.ro-hex-btn--primary:hover:not(:disabled),
+.ro-btn-primary:hover:not(:disabled),
+.ro-btn-gold:hover:not(:disabled),
+.btn-primary:hover:not(:disabled),
+.live-session__action:not(.is-quiet):not(.is-danger):hover:not(:disabled),
+.qol-primary-action.tone-gold:hover:not(:disabled),
+.play-start-btn:not(.is-searching):hover:not(:disabled),
+.first-run__primary:hover:not(:disabled),
+.accounts-modal__btn-primary:hover:not(:disabled) {
+  background: var(--ro-accent-grad-hover);
+  filter: none;
+}
+
+.ro-btn-primary:active:not(:disabled),
+.ro-btn-gold:active:not(:disabled),
+.btn-primary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.ro-btn-primary:disabled,
+.ro-btn-gold:disabled,
+.btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ro-btn-secondary,
+.ro-btn-ghost,
+.btn-secondary,
+.accounts-modal__btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 10px;
+  color: var(--ro-text-primary);
+  font-weight: 600;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.ro-btn-secondary:hover:not(:disabled),
+.ro-btn-ghost:hover:not(:disabled),
+.btn-secondary:hover:not(:disabled),
+.accounts-modal__btn-secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.ro-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(248, 113, 113, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 10px;
+  color: #fecaca;
+  font-weight: 600;
+}
+
+/* Active Segment / Mode / Tab Pills (Shared) */
+.play-mode-pill--active,
+.play-rules-modal__tab.is-active,
+.ro-match-detail__tab.is-active,
+.skin-vault-filters__segments button.is-selected,
+.skin-vault-filters__collection-toggle button.is-selected,
+.skin-vault-toolbar__layout-switch button.is-selected,
+.segmented-control button.is-active,
+.social-filter-bar button.is-active,
+.social-center-page__filters button.is-active,
+.profile-studio-page__tools button.is-active,
+.ro-workspace-switcher button.is-active,
+.workflow-tabs button[aria-selected="true"] {
+  border-color: var(--ro-accent-border);
+  background: var(--ro-accent-pill);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+/* De-clutter toggle lists into crisp hairline rows inside panels */
+.qol-task-group__body {
+  gap: 0;
+}
+
+.qol-switch-row,
+.play-flow__switch-row {
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 0;
+  background: transparent;
+}
+
+.qol-switch-row:last-child,
+.play-flow__switch-row:last-child {
+  border-bottom: 0;
+}
+
+.qol-switch-row:hover,
+.play-flow__switch-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+  transform: none;
+}
+
+.qol-switch-row.is-on,
+.play-flow__switch-row.is-on,
+.social-friend-row.is-selected,
+.social-center-page__friend.is-selected {
+  background: rgba(var(--accent-rgb), 0.10);
+  border-bottom-color: rgba(var(--accent-rgb), 0.25);
+}
+
+/* Active Switches & Progress Bars -> Shared with white thumb */
+.ro-glass-toggle {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.ro-glass-toggle.is-on {
+  background: var(--ro-accent-grad);
+  border-color: rgba(var(--accent-rgb), 0.45);
+}
+
+.ro-glass-toggle__thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #ffffff;
+  transition: transform 150ms ease;
+}
+
+.ro-glass-toggle.is-on .ro-glass-toggle__thumb {
+  transform: translateX(18px);
+}
+
+.toggle input:checked + span,
+.toggle input:checked ~ .toggle__track,
+.play-flow__switch input:checked,
+.play-flow__switch-control input:checked + .play-flow__switch-visual,
+.play-draft__toggle input:checked + .play-flow__switch-visual,
+.qol-switch[aria-checked="true"] .qol-switch__track,
+.qol-switch-row input:checked {
+  background: var(--ro-accent-grad);
+  border-color: rgba(var(--accent-rgb), 0.45);
+}
+
+.play-flow__switch-control input:checked + .play-flow__switch-visual > span,
+.play-draft__toggle input:checked + .play-flow__switch-visual > span,
+.qol-switch[aria-checked="true"] .qol-switch__track span {
+  background: #ffffff;
+}
+
+.qol-switch[aria-checked="true"] b,
+.play-flow__switch-row.is-on .play-flow__switch-state {
+  color: var(--color-primary-bright);
+}
+
+.progress-objective__track > i,
+.ro-score-row__dmg-fill {
+  background: var(--ro-progress-grad);
+}
+
+/* Live Stage & Ready Check accents -> Hextech Cyan / Electric Blue */
+.live-stage__emblem,
+.live-stage__badge.is-gold,
+.live-rail__step.is-active {
+  background: var(--ro-accent-pill);
+  border-color: var(--ro-accent-border);
+  color: var(--color-primary-bright);
+  box-shadow: none;
+}
+
+.live-stage__emblem.is-live {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.38);
+  color: #10b981;
+}
+
+/* Inputs & Toolbars */
+.ro-toolbar-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.ro-toolbar-search:focus-within {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ro-toolbar-search input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ro-text-primary);
+  font-size: 12px;
+  outline: none;
+}
+
+/* Consistent Desktop Container Widths & Fix #1: Progress KPI strip never collapses */
+.workspace-stage {
+  background: transparent;
+}
+
+.page-content--history,
+.social-command-page,
+.loot-workshop,
+.collection-page,
+.settings-page,
+.live-session-page,
+.qol-page,
+.progress-page {
+  width: min(1440px, 100%);
+  margin-inline: auto;
+}
+
+.progress-page {
+  height: auto;
+  min-height: fit-content;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 0;
+}
+
+.progress-page > * {
+  flex-shrink: 0;
+}
+
+/* Centered Glass Workspace Loader */
+.workspace-loading {
+  flex: 1 1 auto;
+  min-height: 100%;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  padding: 32px 20px;
+  animation: roLoaderFadeIn 160ms ease-out both;
+}
+
+.workspace-loading__card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  min-width: 240px;
+  padding: 26px 34px;
+  border-radius: 16px;
+  background: var(--ro-panel-bg);
+  backdrop-filter: blur(24px);
+  border: 1px solid var(--ro-panel-border);
+  text-align: center;
+}
+
+.workspace-loading__ring {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  margin-bottom: 4px;
+  border-radius: 999px;
+  border: 2px solid rgba(var(--accent-rgb), 0.22);
+}
+
+.workspace-loading__ring > span {
+  position: absolute;
+  inset: -2px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  border-top-color: var(--color-primary);
+  border-right-color: var(--color-primary-bright);
+  animation: roSpin 0.85s linear infinite;
+}
+
+@keyframes roSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes roLoaderFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ─── Responsive Mobile Bottom Dock ─── */
+.ro-mobile-dock {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .ro-mobile-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 45;
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    gap: 2px;
+    height: calc(64px + env(safe-area-inset-bottom));
+    padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
+    background: var(--ro-overlay-bg);
+    backdrop-filter: blur(32px);
+    -webkit-backdrop-filter: blur(32px);
+    border-top: 1px solid var(--ro-overlay-border);
+  }
+
+  .riftops-window--topshell > .ro-shell-body > main {
+    padding-bottom: calc(68px + env(safe-area-inset-bottom));
+  }
+}
+
+/* ─── Frosted GlassSelect Dropdown System ─── */
+.ro-glass-select__trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.045);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  color: var(--ro-text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.ro-glass-select__trigger--toolbar {
+  height: 36px;
+  padding: 0 8px;
+}
+
+.ro-glass-select__trigger--field {
+  width: 100%;
+  min-height: 40px;
+  padding: 5px 8px;
+}
+
+.ro-glass-select__trigger:hover:not(:disabled) {
+  border-color: rgba(var(--accent-rgb), 0.40);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.ro-glass-select__trigger.is-filtered:not(:disabled) {
+  border-color: var(--ro-accent-border);
+  background: var(--ro-accent-pill);
+}
+
+.ro-glass-select__trigger.is-open,
+.ro-glass-select__trigger:focus-visible {
+  border-color: rgba(var(--accent-rgb), 0.65);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.22);
+  outline: none;
+}
+
+.ro-glass-select__trigger:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.ro-glass-select__value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ro-glass-select__trigger-icon {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 3px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.ro-glass-select__trigger-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ro-glass-select__prefix {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ro-text-secondary);
+  flex-shrink: 0;
+}
+
+.ro-glass-select__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ro-glass-select__trigger-badge {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(var(--accent-rgb), 0.18);
+  border: 1px solid var(--ro-accent-border);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--color-primary-bright);
+  flex-shrink: 0;
+}
+
+.ro-glass-select__chevron {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--ro-text-secondary);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ro-glass-select__trigger:hover .ro-glass-select__chevron,
+.ro-glass-select__trigger.is-open .ro-glass-select__chevron {
+  background: rgba(var(--accent-rgb), 0.18);
+  border-color: var(--ro-accent-border);
+  color: var(--color-primary-bright);
+}
+
+.ro-glass-select__menu {
+  border-radius: 14px;
+  border: 1px solid var(--ro-overlay-border);
+  background: var(--ro-overlay-bg);
+  backdrop-filter: blur(32px) saturate(150%);
+  -webkit-backdrop-filter: blur(32px) saturate(150%);
+  box-shadow: var(--ro-overlay-shadow);
+  overflow: hidden;
+  animation: roGlassDropIn 130ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes roGlassDropIn {
+  from { opacity: 0; transform: scale(0.985); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.ro-glass-select__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.075);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.ro-glass-select__header-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--color-primary-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ro-glass-select__header-count {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #cbd5e1;
+  flex-shrink: 0;
+}
+
+.ro-glass-select__search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 7px 7px 2px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(0, 0, 0, 0.32);
+}
+
+.ro-glass-select__search:focus-within {
+  border-color: var(--ro-accent-border);
+}
+
+.ro-glass-select__search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ro-text-primary);
+  font-size: 12px;
+  outline: none;
+}
+
+.ro-glass-select__search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  color: var(--ro-text-secondary);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ro-glass-select__list {
+  overflow-y: auto;
+  padding: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--accent-rgb), 0.35) transparent;
+}
+
+.ro-glass-select__section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ro-glass-select__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ro-glass-select__grid {
+  display: grid;
+  gap: 5px;
+}
+
+.ro-glass-select__group {
+  padding: 3px 6px 2px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+  color: var(--color-primary-bright);
+}
+
+.ro-glass-select__empty {
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ro-text-tertiary);
+}
+
+.ro-glass-select__option {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.025);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.ro-glass-select__option.is-span-full {
+  grid-column: 1 / -1;
+}
+
+.ro-glass-select__option:hover:not(:disabled),
+.ro-glass-select__option.is-highlighted:not(:disabled) {
+  background: rgba(255, 255, 255, 0.075);
+  border-color: rgba(var(--accent-rgb), 0.28);
+  color: #f8fafc;
+}
+
+.ro-glass-select__option.is-selected {
+  background: var(--ro-accent-pill);
+  border-color: var(--ro-accent-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.ro-glass-select__option:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.ro-glass-select__option-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ro-glass-select__option-lead {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ro-glass-select__option-well {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 4px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.ro-glass-select__option-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ro-glass-select__option-desc {
+  display: block;
+  font-size: 10.5px;
+  color: var(--ro-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 1px;
+}
+
+.ro-glass-select__option-tail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ro-glass-select__badge {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.ro-glass-select__option.is-selected .ro-glass-select__badge {
+  background: rgba(var(--accent-rgb), 0.24);
+  border-color: var(--ro-accent-border);
+  color: var(--color-primary-bright);
+}
+
+.ro-glass-select__check {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ro-accent-grad);
+  color: var(--ro-on-gold);
+}
+
+.ro-glass-select__meter {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.ro-glass-select__meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  opacity: 0.9;
+  transition: width 180ms ease;
+}
+
+.ro-glass-select__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 11px;
+  border-top: 1px solid rgba(255, 255, 255, 0.065);
+  background: rgba(0, 0, 0, 0.25);
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--ro-text-tertiary);
+}
+
+/* Progress KPI Grid */
+.progress-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: 0 0 auto;
+  min-height: 82px;
+}
+
+.progress-summary__item {
+  display: grid;
+  gap: 4px;
+  padding: 14px 18px;
+  border-inline-end: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.progress-summary__item:last-child {
+  border-inline-end: 0;
+}
+
+.progress-summary__item > span {
+  color: var(--ro-text-secondary);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.progress-summary__item strong {
+  color: #f8fafc;
+  font-size: 23px;
+  line-height: 1.05;
+}
+
+.progress-summary__item small {
+  color: var(--ro-text-tertiary);
+  font-size: 11px;
+}
+
+.progress-missions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 14px;
+  padding: 16px;
+}
+
+@media (max-width: 980px) {
+  .progress-missions-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.qol-workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 1020px) {
+  .qol-workspace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ro-hex-btn.ro-hex-btn--primary { letter-spacing: normal; text-transform: none; padding: 0 18px; min-height: 38px; }
+.ro-glass-select__trigger-icon, .ro-glass-select__chevron { background: transparent; border: 0; padding: 0; min-width: 16px; }
+.ro-glass-select__trigger-icon { color: var(--color-primary-bright); }
+.ro-glass-select__trigger--toolbar { padding-inline: 11px 7px; }
+.ro-glass-select__menu .ro-glass-select__option-well:has(img) { padding: 0; border: 0; }
+.ro-sidebar__item.is-active:has([title])::after { display: none; }
+.ro-mobile-dock button[aria-current="page"], .ro-mobile-dock button[aria-label="More workspaces"].text-white {
+  background: var(--ro-accent-pill); color: var(--color-primary-bright); border-color: transparent;
+}
+.riftops-window :is(button, a, summary):focus-visible { outline: 2px solid var(--color-primary-bright); outline-offset: 2px; }
+.riftops-window button:disabled { cursor: not-allowed; }
+.riftops-window .page-header { gap: 14px; margin-bottom: 4px; padding-bottom: 18px; }
+.riftops-window .page-header h1 { font-size: clamp(23px, 2.1vw, 30px); letter-spacing: -.04em; }
+.riftops-window .page-header p { font-size: 13px; color: var(--ro-text-secondary); }
+.riftops-window .page-header__identity { align-items: center; }
+.riftops-window .page-header__icon { flex: none; height: 44px; width: 44px; border: 0; border-radius: 14px; background: var(--ro-accent-pill); }
+.riftops-window .page-header__icon svg { height: 21px; width: 21px; }
+.riftops-window .page-header__tools { align-self: center; }
+.riftops-window .page-header__button { font-size: 12px; min-height: 36px; color: var(--ro-text-primary); }
+.riftops-window .ro-status { font-family: var(--ro-sans); letter-spacing: 0; font-weight: 650; }
+.riftops-window :is(.workspace-stage--history,.workspace-stage--skins,.workspace-stage--loot,.workspace-stage--settings,.workspace-stage--social,.workspace-stage--progress,.workspace-stage--remote) {
+  padding: clamp(14px, 2vw, 32px);
+}
+.riftops-window :is(.ro-history-page,.social-hub,.collection-page,.loot-workshop) { padding: 0; }
+.riftops-window :is(.play-command,.live-command,.qol-page,.workspace-stage--accounts > div:first-child) { padding: clamp(14px, 2vw, 32px); }
+.riftops-window .settings-categories { padding: 7px; }
+.riftops-window .settings-categories button[aria-current="page"] { background: var(--ro-accent-pill); border-color: transparent; color: var(--color-primary-bright); }
+@media(max-width: 767px) {
+  .riftops-window .page-header__tools { align-self: flex-start; }
+  .riftops-window .page-header__identity { align-items: flex-start; }
+  .riftops-window .page-header__icon { width: 36px; height: 36px; }
+  .riftops-window .page-header__actions { flex-wrap: wrap; }
+}
+
+.progress-page > .ro-empty {
+  min-height: 180px;
+  padding: 28px;
+  flex-wrap: wrap;
+  gap: 20px;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.92) 4%, rgba(0, 0, 0, 0.72) 46%, rgba(0, 0, 0, 0.18)),
+    url('/ambient/citadel.webp') center / cover;
+}
+.progress-page > .ro-empty strong { font-size: 20px; }
+.progress-page > .ro-empty p { color: #dbdaed; font-size: 13px; }
+@media (max-width: 760px) {
+  .progress-page > .ro-empty { background-size: cover; }
+  .progress-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+
+[dir="rtl"] .ro-glass-toggle.is-on .ro-glass-toggle__thumb { transform: translateX(-18px); }
+[dir="rtl"] .ro-tools .ro-inspector-glass { left: 0; right: auto; }
+[dir="rtl"] .ro-brand { direction: ltr; }
+[dir="rtl"] .ro-command-bar .ro-brand { justify-content: center; }
+[dir="rtl"] .ro-state-panel__copy { text-align: start; }
+[dir="rtl"] :is(.workspace-stage--history, .workspace-stage--accounts, .workspace-stage--loot) .ro-state-panel { background: var(--ro-panel-bg); }

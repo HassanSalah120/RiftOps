@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { displayedPresence, presenceRuntimeLabel } from '../src/presenceStatus.ts';
+import { displayedPresence, presenceRuntimeLabel } from '../src/lib/presenceStatus.ts';
 
 test('native fallback never claims the masking proxy is active', () => {
   const native = { Phase: 'active', ChatPort: 0, Enabled: false, Status: 'offline' };

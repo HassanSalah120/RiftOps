@@ -1,0 +1,442 @@
+/* ═══════════════════════════════════════════════════════════════════
+   RIFTOPS FRIENDS HUB — OBSIDIAN CHARCOAL + SATIN GOLD MASTER-DETAIL
+   ═══════════════════════════════════════════════════════════════════ */
+
+.social-hub {
+  width: min(1440px, 100%);
+  margin-inline: auto;
+  padding: 16px 20px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Single Streamlined Toolbar */
+.social-hub__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.social-hub__filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.social-hub__filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--ro-panel-border);
+  background: var(--ro-panel-bg);
+  color: var(--ro-text-secondary);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.social-hub__filter-pill:hover { color: white; background: var(--color-surface-hover); }
+.social-hub__filter-pill.is-active, .social-hub .ro-hex-icon-btn.is-active {
+  background: var(--ro-accent-pill);
+  border-color: var(--ro-accent-border);
+  color: var(--color-primary-bright);
+}
+
+.social-hub__filter-pill b {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.social-hub__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 348px;
+  gap: 18px;
+  align-items: start;
+}
+
+.social-hub__directory {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.social-hub__group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.social-hub__group-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: transparent;
+  color: #cbd5e1;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.social-hub__group-toggle:hover {
+  color: var(--color-primary-bright);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.social-hub__group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.social-hub__group-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #9ba6b8;
+}
+
+.social-hub__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.social-hub__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Individual Friend Cards — Borderless Tonal Surface (Zero Box Soup & GPU-light) */
+.ro-friend-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.032);
+  box-shadow: none;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.ro-friend-card:hover {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.058);
+}
+
+.ro-friend-card.is-inspected {
+  border-color: rgba(var(--accent-rgb), 0.42);
+  background: rgba(var(--accent-rgb), 0.10);
+  box-shadow: none;
+}
+
+.ro-friend-card.is-selected {
+  background: rgba(var(--accent-rgb), 0.12);
+  border-color: rgba(var(--accent-rgb), 0.36);
+}
+
+.ro-friend-card--list {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  gap: 12px;
+}
+
+.ro-friend-card__avatar {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+}
+
+.ro-friend-card--list .ro-friend-card__avatar {
+  width: 36px;
+  height: 36px;
+}
+
+.ro-friend-card__avatar-img,
+.ro-friend-card__monogram {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.06);
+  object-fit: cover;
+  display: grid;
+  place-items: center;
+  font-family: var(--ro-sans);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-primary-bright);
+}
+
+.ro-friend-card__dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 0;
+  box-shadow: 0 0 0 2px #09090d;
+  background: #64748b;
+}
+
+.ro-friend-card__dot.is-online {
+  background: #10b981;
+  box-shadow: none;
+}
+
+.ro-friend-card__dot.is-away {
+  background: var(--color-primary);
+}
+
+.ro-friend-card__dot.is-mobile {
+  background: #38bdf8;
+}
+
+.ro-friend-card__dot.is-ingame {
+  background: var(--color-primary);
+  box-shadow: 0 0 8px rgba(var(--accent-rgb), 0.55);
+}
+
+.ro-friend-card__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  border: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: #b6b3c9;
+}
+
+.ro-friend-card__badge.is-live {
+  color: var(--color-primary-bright);
+  border-color: rgba(var(--accent-rgb), 0.35);
+  background: rgba(var(--accent-rgb), 0.12);
+}
+
+.ro-friend-card__badge.is-gold {
+  color: var(--color-primary-bright);
+  border-color: rgba(var(--accent-rgb), 0.35);
+  background: rgba(var(--accent-rgb), 0.12);
+}
+
+/* Hextech Action Buttons & Real Game Icon Medallions */
+.ro-game-medallion {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: #090d17;
+  border: 1px solid rgba(var(--accent-rgb), 0.55);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.65);
+  color: var(--color-primary-bright);
+}
+
+.ro-game-medallion img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.12);
+  display: block;
+}
+
+.ro-game-medallion--cyan {
+  border-color: rgba(var(--accent-rgb), 0.68);
+  color: var(--color-primary-bright);
+}
+
+.ro-game-medallion--crimson {
+  border-color: rgba(244, 63, 94, 0.55);
+  color: #fda4af;
+}
+
+.ro-game-medallion--steel {
+  border-color: rgba(148, 163, 184, 0.42);
+  color: #cbd5e1;
+}
+
+.ro-hex-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ro-panel-border);
+  background: var(--color-surface-elevated);
+  color: var(--ro-text-primary);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.ro-hex-btn:hover:not(:disabled) { background: var(--color-surface-hover); }
+
+.ro-hex-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.ro-hex-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.ro-hex-btn--sm {
+  height: 28px;
+  padding: 0 10px;
+  gap: 5px;
+  font-size: 11.5px;
+}
+
+.ro-hex-btn--icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.ro-hex-btn--danger {
+  border-color: rgba(244, 63, 94, 0.42);
+  background: linear-gradient(180deg, rgba(52, 20, 29, 0.94) 0%, rgba(26, 11, 17, 0.98) 100%);
+  color: #fecdd3;
+}
+
+.ro-hex-btn--danger:hover:not(:disabled) {
+  border-color: rgba(251, 113, 133, 0.78);
+  background: linear-gradient(180deg, rgba(72, 24, 37, 0.98) 0%, rgba(36, 13, 21, 1) 100%);
+  box-shadow: 0 0 14px rgba(244, 63, 94, 0.22);
+  color: #fff1f2;
+}
+
+.ro-hex-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid rgba(var(--accent-rgb), 0.24);
+  background: rgba(12, 16, 26, 0.78);
+  display: grid;
+  place-items: center;
+  color: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.ro-friend-card:hover .ro-hex-check,
+.ro-hex-check:hover {
+  border-color: rgba(var(--accent-rgb), 0.56);
+}
+
+.ro-hex-check.is-checked {
+  border-color: rgba(var(--accent-soft-rgb), 0.5);
+  background: var(--ro-accent-grad);
+  color: var(--ro-on-gold);
+  box-shadow: none;
+}
+
+.ro-hex-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.045);
+  display: grid;
+  place-items: center;
+  color: #9794ac;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.ro-hex-icon-btn:hover {
+  background: rgba(var(--accent-rgb), 0.14);
+  color: #f8fafc;
+}
+
+/* Sticky Right Inspector / Inbox Rail */
+.social-hub__rail {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ro-friend-inspector {
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.028);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+}
+
+.social-hub__bulk-bar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(var(--accent-rgb), 0.42);
+  background: linear-gradient(160deg, rgba(24, 31, 52, 0.72) 0%, rgba(13, 17, 29, 0.76) 100%);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+@media (max-width: 1020px) {
+  .social-hub__layout {
+    grid-template-columns: 1fr;
+  }
+
+  .social-hub__rail {
+    position: static;
+  }
+}
+
+@media (max-width: 767px) {
+  .social-hub {
+    padding: 12px 12px calc(81px + env(safe-area-inset-bottom));
+  }
+
+  .social-hub__grid {
+    grid-template-columns: 1fr;
+  }
+}

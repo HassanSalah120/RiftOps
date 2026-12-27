@@ -10,9 +10,10 @@ import (
 // ConnectedLeagueAccount is the account and server reported by the running
 // League client. Only that connected account can have its server detected.
 type ConnectedLeagueAccount struct {
-	PUUID  string `json:"-"`
-	RiotID string `json:"riotId"`
-	Region string `json:"region"`
+	PUUID         string `json:"-"`
+	RiotID        string `json:"riotId"`
+	Region        string `json:"region"`
+	ProfileIconID int    `json:"profileIconId,omitempty"`
 }
 
 var leaguePlatforms = map[string]string{
@@ -20,6 +21,7 @@ var leaguePlatforms = map[string]string{
 	"KR": "KR", "LAN": "LA1", "LAS": "LA2", "NA": "NA1",
 	"OCE": "OC1", "TR": "TR1", "RU": "RU", "PH": "PH2",
 	"SG": "SG2", "TH": "TH2", "TW": "TW2", "VN": "VN2",
+	"ME": "ME1",
 }
 
 // NormalizeLeagueRegion converts the League client's short region to Riot's
@@ -64,8 +66,9 @@ func (lf *Lockfile) FetchConnectedLeagueAccount(ctx context.Context) (ConnectedL
 		riotID = strings.TrimSpace(summoner.GameName) + "#" + strings.TrimSpace(summoner.TagLine)
 	}
 	return ConnectedLeagueAccount{
-		PUUID:  strings.TrimSpace(summoner.PUUID),
-		RiotID: riotID,
-		Region: region,
+		PUUID:         strings.TrimSpace(summoner.PUUID),
+		RiotID:        riotID,
+		Region:        region,
+		ProfileIconID: summoner.ProfileIconID,
 	}, nil
 }

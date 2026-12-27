@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { PRACTICE_TOOL_QUEUE_ID, queueStartMode } from '../src/playFlowQueue.ts';
+import { PRACTICE_TOOL_QUEUE_ID, queueStartMode } from '../src/lib/playFlowQueue.ts';
 
 const queues = [
   { id: 420, category: 'PvP' },

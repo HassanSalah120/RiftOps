@@ -59,10 +59,9 @@ func pumpUIThread(callback func()) (scheduled bool) {
 	return true
 }
 
-func windowMinimize()       {}
-func windowToggleMaximize() {}
-func windowClose()          {}
-func windowStartDrag()      {}
+func windowMinimize()               {}
+func windowToggleMaximize()         {}
+func windowClose()                  {}
+func windowStartDrag()              {}
 func windowStartResize(edge string) {}
-func windowIsMaximized() bool { return false }
-
+func windowIsMaximized() bool       { return false }

@@ -27,6 +27,21 @@ type Provider struct {
 	MinValidFor time.Duration
 }
 
+const (
+	localCAOrganization = "RiftOps"
+	localCACommonName   = "RiftOps Local Certificate CA"
+)
+
+func isLocalFallbackCert(leaf *x509.Certificate) bool {
+	if leaf == nil {
+		return false
+	}
+	if leaf.Issuer.CommonName == localCACommonName {
+		return true
+	}
+	return leaf.Issuer.CommonName == leaf.Subject.CommonName && len(leaf.Issuer.Organization) == 1 && leaf.Issuer.Organization[0] == localCAOrganization
+}
+
 func (p Provider) Load(ctx context.Context) (tls.Certificate, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -39,21 +54,32 @@ func (p Provider) Load(ctx context.Context) (tls.Certificate, error) {
 	if p.MinValidFor == 0 {
 		p.MinValidFor = 14 * 24 * time.Hour
 	}
-	// 1. Try cache first
+	var cachedFallback *tls.Certificate
+	// 1. Try cache first: return immediately if it is a real CA-issued certificate.
+	// If it is only our local fallback CA cert, still check LoadBundled first so
+	// a renewed release certificate can supersede an older fallback cache.
 	if p.CachePath != "" {
 		if cached, err := os.ReadFile(p.CachePath); err == nil {
 			if certificate, err := p.decodeAndValidate(cached); err == nil {
-				return certificate, nil
+				if !isLocalFallbackCert(certificate.Leaf) && verifyPublicTrust(certificate, p.Hostname) == nil {
+					return certificate, nil
+				}
+				cachedFallback = &certificate
+			} else {
+				_ = os.Remove(p.CachePath) // stale cache, discard
 			}
-			_ = os.Remove(p.CachePath) // stale cache, discard
 		}
 	}
 
 	// Release builds may carry a certificate for RiftOps' fixed local
 	// hostname. Validate it through the same path as a user-provisioned cache;
-	// if it is absent or does not match, keep the development fallback below.
+	// if it is absent or expired, fall back to a cached local cert or generate one.
 	if certificate, err := LoadBundled(ctx, p.Hostname); err == nil {
 		return certificate, nil
+	}
+
+	if cachedFallback != nil {
+		return *cachedFallback, nil
 	}
 
 	// Generate a local certificate when no valid cache exists. It never depends
@@ -66,9 +92,8 @@ func (p Provider) Load(ctx context.Context) (tls.Certificate, error) {
 }
 
 // LoadCached reads only the configured certificate cache. Unlike Load it does
-// not generate a fallback certificate, which is important for setup status:
-// callers must not report a trusted public certificate when only the local
-// self-signed fallback exists.
+// not generate a fallback certificate, and it rejects self-signed local
+// fallback certs so callers never report an untrusted cache as ready.
 func (p Provider) LoadCached(ctx context.Context) (tls.Certificate, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -85,7 +110,14 @@ func (p Provider) LoadCached(ctx context.Context) (tls.Certificate, error) {
 	if err != nil {
 		return tls.Certificate{}, err
 	}
-	return p.decodeAndValidate(data)
+	certificate, err := p.decodeAndValidate(data)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	if isLocalFallbackCert(certificate.Leaf) {
+		return tls.Certificate{}, errors.New("cached certificate is an untrusted local fallback")
+	}
+	return certificate, nil
 }
 
 // generateSelfSigned creates a local CA and an ECDSA leaf
@@ -109,8 +141,8 @@ func (p Provider) generateSelfSigned() (tls.Certificate, error) {
 	caTemplate := &x509.Certificate{
 		SerialNumber: caSerial,
 		Subject: pkix.Name{
-			Organization: []string{"RiftOps"},
-			CommonName:   "RiftOps Local Certificate CA",
+			Organization: []string{localCAOrganization},
+			CommonName:   localCACommonName,
 		},
 		NotBefore:             now.Add(-24 * time.Hour),
 		NotAfter:              now.Add(5 * 365 * 24 * time.Hour),
@@ -139,7 +171,7 @@ func (p Provider) generateSelfSigned() (tls.Certificate, error) {
 	leafTemplate := &x509.Certificate{
 		SerialNumber: leafSerial,
 		Subject: pkix.Name{
-			Organization: []string{"RiftOps"},
+			Organization: []string{localCAOrganization},
 			CommonName:   hostname,
 		},
 		NotBefore:             now.Add(-24 * time.Hour),

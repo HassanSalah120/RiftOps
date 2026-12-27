@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { recipeActionLabel } from '../src/lootActions.ts';
+import { recipeActionLabel } from '../src/lib/lootActions.ts';
 
 test('loot recipes expose the action League actually describes', () => {
   assert.equal(recipeActionLabel({ type: 'REROLL_SKIN_SHARDS' }), 'Reroll');

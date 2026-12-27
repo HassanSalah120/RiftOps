@@ -151,3 +151,15 @@ func TestProviderDiscardsStaleCacheAndGeneratesLocalCertificate(t *testing.T) {
 		t.Fatalf("expected generated cert to be written to cache: %v", err)
 	}
 }
+
+func TestProviderLoadCachedRejectsSelfSignedFallback(t *testing.T) {
+	const hostname = "riftops-localhost.example.test"
+	tempCache := filepath.Join(t.TempDir(), "chatCert.pfx")
+	provider := Provider{CachePath: tempCache, Hostname: hostname}
+	if _, err := provider.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.LoadCached(context.Background()); err == nil {
+		t.Fatal("LoadCached accepted an untrusted local fallback certificate")
+	}
+}

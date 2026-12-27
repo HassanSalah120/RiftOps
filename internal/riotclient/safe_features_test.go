@@ -88,6 +88,41 @@ func TestSafeFeatureAdaptersUseFixedRoutesAndPayloads(t *testing.T) {
 		"POST /lol-challenges/v1/update-player-preferences",
 		"PUT /lol-regalia/v2/current-summoner/regalia",
 	}
+	if len(seen) != len(want) || strings.Join(seen, "|") != strings.Join(want, "|") {
+		t.Fatalf("routes = %v, want %v", seen, want)
+	}
+}
+
+func TestFriendRequestsPreferV2WithV1FallbackAndUUID(t *testing.T) {
+	seen := make([]string, 0, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.URL.Path)
+		if r.URL.Path == "/lol-chat/v2/friend-requests" && len(seen) == 1 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer server.Close()
+	lf := testLockfile(server.URL)
+	ctx := context.Background()
+	if _, err := lf.FetchFriendRequests(ctx); err != nil {
+		t.Fatal(err)
+	}
+	puuid := "0a46a586-59da-5185-b93d-1c3368edc653"
+	if err := lf.UpdateFriendRequest(ctx, puuid, "both"); err != nil {
+		t.Fatal(err)
+	}
+	if err := lf.DeleteFriendRequest(ctx, puuid); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"GET /lol-chat/v2/friend-requests",
+		"GET /lol-chat/v1/friend-requests",
+		"PUT /lol-chat/v2/friend-requests/" + puuid,
+		"DELETE /lol-chat/v2/friend-requests/" + puuid,
+	}
 	if strings.Join(seen, "|") != strings.Join(want, "|") {
 		t.Fatalf("routes = %v, want %v", seen, want)
 	}
@@ -110,6 +145,8 @@ func TestSafeFeatureAdaptersRejectUnsafeInputs(t *testing.T) {
 		{"settings json", func() error { return lf.PatchGameSettings(ctx, []byte("not json")) }},
 		{"too many challenge tokens", func() error { return lf.UpdateChallengePreferences(ctx, "", []int{1, 2, 3, 4}, "") }},
 		{"invalid regalia", func() error { return lf.UpdateProfileRegalia(ctx, "", "prestige", 1) }},
+		{"unsafe friend request id", func() error { return lf.UpdateFriendRequest(ctx, "../evil", "both") }},
+		{"unsafe delete friend request id", func() error { return lf.DeleteFriendRequest(ctx, "not a puuid!") }},
 	}
 	for _, check := range checks {
 		t.Run(check.name, func(t *testing.T) {

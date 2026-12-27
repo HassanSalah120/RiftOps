@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePolling } from '../hooks/usePolling';
 import {
-  ArrowLeftRight, Ban, Check, CheckCircle2, ChevronDown, Clock3, Eye, Flame, LockKeyhole, Loader2,
+  ArrowLeftRight, Ban, Check, CheckCircle2, Clock3, Eye, Flame, LockKeyhole, Loader2,
   Map, Pencil, RefreshCw, RotateCcw, Search, Shield, Sparkles, Swords, Users, Volume2, VolumeX, WifiOff,
 } from 'lucide-react';
 import {
@@ -12,7 +13,7 @@ import {
   updateLCUChampSelectSelection, muteLCUChampSelectPlayer,
 } from '../api';
 import type { DDChampion, LCURunePage, OngoingSwap } from '../api';
-import { loadChampionCatalog } from '../leagueCatalog';
+import { loadChampionCatalog } from '../lib/leagueCatalog';
 import {
   currentChampSelectTurn,
   firstLocalPendingPick,
@@ -20,12 +21,15 @@ import {
   hasChampSelectActionID,
   liveLocalChampSelectAction,
   normalizeChampSelectSession,
-} from '../champSelectFlow';
-import type { ChampSelectAction as SelectAction, ChampSelectSession as BaseChampSelectSession, ChampSelectSwap } from '../champSelectFlow';
-import { ARENA_BRAVERY_CHAMPION_ID, isArenaBraveryPick, isArenaChampSelect } from '../arenaBravery';
-import { arenaEventKey, arenaEventLabel } from '../arenaTelemetry';
-import { useLCUConnection } from './lcuConnectionContext';
+} from '../lib/champSelectFlow';
+import type { ChampSelectAction as SelectAction, ChampSelectSession as BaseChampSelectSession, ChampSelectSwap } from '../lib/champSelectFlow';
+import { ARENA_BRAVERY_CHAMPION_ID, isArenaBraveryPick, isArenaChampSelect } from '../lib/arenaBravery';
+import { arenaEventKey, arenaEventLabel } from '../lib/arenaTelemetry';
+import { useLCUConnection } from '../context/lcuConnectionContext';
+import { SafeImage } from './DesignPrimitives';
+import GlassSelect from './GlassSelect';
 import RunePageEditor from './RunePageEditor';
+import { errorMessage } from '../lib/errors';
 
 type TeamMember = {
   cellId?: number;
@@ -142,7 +146,17 @@ function ChampionIcon({ id, champions, version, enemy = false }: { id: number; c
   if (isArenaBraveryPick(id)) return <span className={`champ-select-workspace__champion-icon is-bravery ${enemy ? 'is-enemy' : ''}`}>✦</span>;
   const champ = champions[id];
   if (!champ) return <span className={`champ-select-workspace__champion-icon ${enemy ? 'is-enemy' : ''}`}>{id ? '◆' : '·'}</span>;
-  return <img className={`champ-select-workspace__champion-icon ${enemy ? 'is-enemy' : ''}`} src={ddChampionIcon(version, champ.id)} alt={champ.name} width="48" height="48" loading="lazy" />;
+  return (
+    <SafeImage
+      className={`champ-select-workspace__champion-icon ${enemy ? 'is-enemy' : ''}`}
+      src={ddChampionIcon(version, champ.id)}
+      alt={champ.name}
+      width={48}
+      height={48}
+      loading="lazy"
+      fallback={<span className={`champ-select-workspace__champion-icon ${enemy ? 'is-enemy' : ''}`}>{champ.name.slice(0, 2).toUpperCase()}</span>}
+    />
+  );
 }
 
 export default function ChampSelectWorkspace({
@@ -214,10 +228,10 @@ export default function ChampSelectWorkspace({
       // slow polls cannot make the displayed timer drift from League's clock.
       setTimerDeadline(Date.now() + readTimeLeft(next.timer));
       setError('');
-    } catch (reason: any) {
+    } catch (reason) {
       setSession(null);
       setOngoingSwaps({ champion: null, pickOrder: null, position: null });
-      setError(reason?.message || 'Champion Select session is unavailable.');
+      setError(errorMessage(reason, 'Champion Select session is unavailable.'));
     } finally {
       loadedOnce.current = true;
       setLoading(false);
@@ -258,23 +272,17 @@ export default function ChampSelectWorkspace({
       loadedOnce.current = false;
       catalogueLoaded.current = false;
       setSession(null);
-      return undefined;
+      return;
     }
     void refresh();
-    if (!pageVisible) return undefined;
-    const timer = window.setInterval(() => void refresh(), realtimeInterval);
-    return () => window.clearInterval(timer);
-  }, [active, pageVisible, realtimeInterval, refresh]);
+  }, [active, refresh]);
+  usePolling(refresh, realtimeInterval, active && pageVisible);
 
   useEffect(() => { void loadCatalogue(); }, [loadCatalogue]);
 
   const hasSession = !!session;
   const timerIsInfinite = session?.timer?.isInfinite;
-  useEffect(() => {
-    if (!active || !hasSession || timerIsInfinite) return undefined;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [active, hasSession, timerIsInfinite]);
+  usePolling(() => setNow(Date.now()), 1000, active && hasSession && !timerIsInfinite);
 
   const actions = useMemo(() => flattenChampSelectActions(session), [session]);
   const sessionTimerPhase = String(session?.timer?.phase || '');
@@ -297,7 +305,10 @@ export default function ChampSelectWorkspace({
   const championIDs = useMemo(() => {
     const source = pending?.type === 'ban' ? bannable : pickable;
     const fallback = Object.keys(champions).map(Number);
-    const ids = (source.length ? source : fallback).filter((id) => id > 0 && !bannedChampionIDs.has(id));
+    // League answers some live ban requests with [-1]. That is not a champion
+    // catalogue, so the grid falls back to the known champions.
+    const catalogue = source.filter((id) => id > 0);
+    const ids = (catalogue.length ? catalogue : fallback).filter((id) => id > 0 && !bannedChampionIDs.has(id));
     return ids.filter((id) => !query || champions[id]?.name.toLowerCase().includes(query.toLowerCase())).sort((a, b) => (champions[a]?.name || '').localeCompare(champions[b]?.name || '')).slice(0, 72);
   }, [bannable, bannedChampionIDs, champions, pending?.type, pickable, query]);
   const localSkins = useMemo(() => skins.filter((skin) => Number(skin.championId) === activeChampionID && skin.owned !== false), [activeChampionID, skins]);
@@ -335,8 +346,8 @@ export default function ChampSelectWorkspace({
       await action();
       notify(success, 'success');
       await refresh();
-    } catch (reason: any) {
-      const message = reason?.message || 'League rejected the request.';
+    } catch (reason) {
+      const message = errorMessage(reason, 'League rejected the request.');
       setActionFailures((current) => [{ id: Date.now(), action: key.replace(/[-_]/g, ' '), message, at: Date.now() }, ...current].slice(0, 6));
       notify(message, 'error');
     } finally {
@@ -403,7 +414,7 @@ export default function ChampSelectWorkspace({
       for (const member of targets) await muteLCUChampSelectPlayer(member.puuid!, true);
       notify(`${targets.length} teammate${targets.length === 1 ? '' : 's'} muted.`, 'success');
       await refresh();
-    } catch (reason: any) { notify(reason?.message || 'League rejected a mute action.', 'error'); }
+    } catch (reason) { notify(errorMessage(reason, 'League rejected a mute action.'), 'error'); }
     finally { setBusy(''); }
   };
 
@@ -483,10 +494,66 @@ export default function ChampSelectWorkspace({
               {!canChooseChampion && <div className="champ-select-workspace__waiting"><Clock3 /><span>{pending ? 'League is waiting on another player.' : 'No active pick or ban right now.'}</span></div>}
 
               <div className="champ-select-workspace__loadout">
-                <div><label htmlFor="champ-select-spell-1">Summoner spell 1</label><select id="champ-select-spell-1" value={localMember?.spell1Id || ''} onChange={(event) => updateSpell(1, event.target.value)} disabled={busy !== ''}><option value="">Not selected</option>{spells.map((spell) => <option key={spell.id} value={spell.id}>{spell.name}</option>)}</select><ChevronDown /></div>
-                <div><label htmlFor="champ-select-spell-2">Summoner spell 2</label><select id="champ-select-spell-2" value={localMember?.spell2Id || ''} onChange={(event) => updateSpell(2, event.target.value)} disabled={busy !== ''}><option value="">Not selected</option>{spells.map((spell) => <option key={spell.id} value={spell.id}>{spell.name}</option>)}</select><ChevronDown /></div>
-                <div><label htmlFor="champ-select-skin">{braveryResolved ? `Skin · ${champions[activeChampionID]?.name || 'Bravery champion'}` : 'Skin'}</label><select id="champ-select-skin" value={localMember?.selectedSkinId || localMember?.selectedSkinIndex || ''} onChange={(event) => updateSkin(event.target.value)} disabled={!localSkins.length || busy !== ''}><option value="">Default skin</option>{localSkins.map((skin) => <option key={skin.id} value={skin.id}>{skin.name || `Skin ${skin.id}`}</option>)}</select><ChevronDown /></div>
-                <div><label htmlFor="champ-select-rune">Rune page</label><select id="champ-select-rune" value={currentRune?.id || ''} onChange={(event) => updateRune(event.target.value)} disabled={!runePages.length || busy !== ''}><option value="">Use current page</option>{runePages.filter((page) => page.isEditable !== false).map((page) => <option key={page.id} value={page.id}>{page.name}</option>)}</select><ChevronDown /></div>
+                <div>
+                  <label htmlFor="champ-select-spell-1">Summoner spell 1</label>
+                  <GlassSelect
+                    id="champ-select-spell-1"
+                    variant="field"
+                    value={String(localMember?.spell1Id || '')}
+                    onChange={(val) => updateSpell(1, val)}
+                    disabled={busy !== ''}
+                    ariaLabel="Summoner spell 1"
+                    options={[
+                      { value: '', label: 'Not selected' },
+                      ...spells.map((spell) => ({ value: String(spell.id), label: spell.name, icon: <Sparkles className="w-3.5 h-3.5 text-cyan-300" /> })),
+                    ]}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="champ-select-spell-2">Summoner spell 2</label>
+                  <GlassSelect
+                    id="champ-select-spell-2"
+                    variant="field"
+                    value={String(localMember?.spell2Id || '')}
+                    onChange={(val) => updateSpell(2, val)}
+                    disabled={busy !== ''}
+                    ariaLabel="Summoner spell 2"
+                    options={[
+                      { value: '', label: 'Not selected' },
+                      ...spells.map((spell) => ({ value: String(spell.id), label: spell.name, icon: <Sparkles className="w-3.5 h-3.5 text-cyan-300" /> })),
+                    ]}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="champ-select-skin">{braveryResolved ? `Skin · ${champions[activeChampionID]?.name || 'Bravery champion'}` : 'Skin'}</label>
+                  <GlassSelect
+                    id="champ-select-skin"
+                    variant="field"
+                    value={String(localMember?.selectedSkinId || localMember?.selectedSkinIndex || '')}
+                    onChange={updateSkin}
+                    disabled={!localSkins.length || busy !== ''}
+                    ariaLabel="Skin"
+                    options={[
+                      { value: '', label: 'Default skin' },
+                      ...localSkins.map((skin) => ({ value: String(skin.id), label: skin.name || `Skin ${skin.id}` })),
+                    ]}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="champ-select-rune">Rune page</label>
+                  <GlassSelect
+                    id="champ-select-rune"
+                    variant="field"
+                    value={String(currentRune?.id || '')}
+                    onChange={updateRune}
+                    disabled={!runePages.length || busy !== ''}
+                    ariaLabel="Rune page"
+                    options={[
+                      { value: '', label: 'Use current page' },
+                      ...runePages.filter((page) => page.isEditable !== false).map((page) => ({ value: String(page.id), label: page.name })),
+                    ]}
+                  />
+                </div>
               </div>
               {braveryResolved && <div className="champ-select-workspace__bravery-skin-note"><Sparkles /> League resolved your Bravery champion. Choose an owned skin before the final lock if the timer allows it.</div>}
               {!remoteClient && <button type="button" className="champ-select-workspace__rune-edit" onClick={() => setRuneEditorOpen(true)} disabled={!currentRune || currentRune.isEditable === false || busy !== ''}><Pencil /> Edit {currentRune?.name || 'current rune page'}</button>}

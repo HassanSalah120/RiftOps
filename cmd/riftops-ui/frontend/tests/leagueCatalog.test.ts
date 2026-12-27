@@ -5,10 +5,11 @@ import {
   championName,
   normalizeSkinCatalog,
   resolveLootDisplay,
+  resolveMissionRewardVisual,
   resolveRewardDisplay,
   skinIDFromLootID,
   type ChampionCatalog,
-} from '../src/leagueCatalog.ts';
+} from '../src/lib/leagueCatalog.ts';
 
 const champions: ChampionCatalog = {
   '103': {
@@ -53,4 +54,36 @@ test('loot and reward IDs resolve to readable skin details', () => {
   assert.equal(reward.label, 'Dynasty Ahri');
   assert.match(reward.detail, /Ahri/);
   assert.ok(reward.iconSources.length > 0);
+});
+
+test('flat skins.json map derives real champion names and resolves rental shard labels cleanly', () => {
+  const flatChampions: ChampionCatalog = {
+    ...champions,
+    '92': { id: 'Riven', key: '92', name: 'Riven', title: 'the Exile', blurb: '', tags: [], image: { full: '', sprite: '', group: 'champion' } },
+  };
+  const skins = normalizeSkinCatalog({ '92006': { id: 92006, name: 'Arcade Riven' } }, flatChampions);
+  assert.equal(skins['92006']?.championId, 92);
+  assert.equal(skins['92006']?.championName, 'Riven');
+  const shard = resolveLootDisplay({ lootId: 'CHAMPION_SKIN_RENTAL_92006' }, skins, flatChampions);
+  assert.equal(shard.label, 'Arcade Riven');
+  assert.equal(shard.detail, 'Riven · Skin Shard');
+  const champShard = resolveLootDisplay({ lootId: 'CHAMPION_RENTAL_92' }, skins, flatChampions);
+  assert.equal(champShard.label, 'Riven');
+  assert.equal(champShard.detail, 'Champion Shard');
+});
+
+test('mission reward visuals resolve BXP and essence icons cleanly', () => {
+  const bxp = resolveMissionRewardVisual({
+    description: '750 BXP',
+    type: 'PROGRESSION',
+    iconUrl: '/lol-game-data/assets/ASSETS/Missions/Season_BXP.png',
+    quantity: 750,
+  });
+  assert.equal(bxp.label, '750 BXP');
+  assert.equal(bxp.kind, 'bxp');
+  assert.equal(bxp.iconSrc, '/lol-game-data/assets/ASSETS/Missions/Season_BXP.png');
+
+  const be = resolveMissionRewardVisual({ type: 'BLUE_ESSENCE', rawIconPath: '/fe/lol-loot/assets/loot_item_icons/currency_champion.png', quantity: 450 });
+  assert.equal(be.label, '450 BE');
+  assert.equal(be.iconSrc, '/league/blue-essence.svg');
 });

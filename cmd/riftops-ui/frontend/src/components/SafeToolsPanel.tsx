@@ -19,8 +19,11 @@ import {
   type LCUStatus,
 } from '../api';
 import ConfirmModal from './ConfirmModal';
-import { useDialogFocus } from './useDialogFocus';
+import { EmptyState } from './DesignPrimitives';
+import { SkeletonRowList } from './StatePrimitives';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import type { ConfirmAction } from '../types';
+import { errorMessage } from '../lib/errors';
 
 type Notice = { tone: 'success' | 'error' | 'info'; message: string } | null;
 
@@ -40,15 +43,15 @@ type UtilityState = {
   status: LCUStatus | null;
 };
 
-function records(value: unknown): Record<string, any>[] {
-  if (Array.isArray(value)) return value.filter((entry) => entry && typeof entry === 'object') as Record<string, any>[];
-  if (value && typeof value === 'object') return Object.values(value).filter((entry) => entry && typeof entry === 'object') as Record<string, any>[];
+function records(value: unknown): Record<string, unknown>[] {
+  if (Array.isArray(value)) return value.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'));
+  if (value && typeof value === 'object') return Object.values(value).filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'));
   return [];
 }
 
 export default function SafeToolsPanel() {
   const [backups, setBackups] = useState<ClientSettingsBackup[]>([]);
-  const [rewards, setRewards] = useState<Record<string, any>[]>([]);
+  const [rewards, setRewards] = useState<Record<string, unknown>[]>([]);
   const [capabilities, setCapabilities] = useState<CapabilityStatus[]>([]);
   const [name, setName] = useState('Before RiftOps changes');
   const [loading, setLoading] = useState(true);
@@ -78,8 +81,8 @@ export default function SafeToolsPanel() {
       setRewards(records(nextRewards));
       setCapabilities(nextCapabilities);
       setNotice(null);
-    } catch (error: any) {
-      setNotice({ tone: 'error', message: error?.message || 'Safe utilities are unavailable for this League patch.' });
+    } catch (error) {
+      setNotice({ tone: 'error', message: errorMessage(error, 'Safe utilities are unavailable for this League patch.') });
     } finally {
       setLoading(false);
     }
@@ -113,7 +116,7 @@ export default function SafeToolsPanel() {
       mapID: Number(lobby?.gameConfig?.mapId || queue?.mapId || 0),
       status,
     });
-    setChampions(Object.values(championData || {}).map((entry: any) => ({ id: String(entry.id || ''), key: String(entry.key || ''), name: String(entry.name || entry.id || '') })).filter((entry) => entry.id && entry.name));
+    setChampions(records(championData).map((entry) => ({ id: String(entry.id || ''), key: String(entry.key || ''), name: String(entry.name || entry.id || '') })).filter((entry) => entry.id && entry.name));
     setUtilityLoading(false);
   }, []);
 
@@ -136,8 +139,8 @@ export default function SafeToolsPanel() {
       await createClientSettingsBackup(name.trim());
       setNotice({ tone: 'success', message: 'Settings snapshot saved locally.' });
       await load();
-    } catch (error: any) {
-      setNotice({ tone: 'error', message: error?.message || 'Could not create a settings snapshot.' });
+    } catch (error) {
+      setNotice({ tone: 'error', message: errorMessage(error, 'Could not create a settings snapshot.') });
     } finally {
       setBusy('');
     }
@@ -154,8 +157,8 @@ export default function SafeToolsPanel() {
         restoreConfirmation: preview.restoreConfirmation,
       });
       setConfirmInput('');
-    } catch (error: any) {
-      setNotice({ tone: 'error', message: error?.message || 'Failed to inspect backup changes.' });
+    } catch (error) {
+      setNotice({ tone: 'error', message: errorMessage(error, 'Failed to inspect backup changes.') });
     } finally {
       setBusy('');
     }
@@ -172,8 +175,8 @@ export default function SafeToolsPanel() {
       setNotice({ tone: 'success', message: 'Settings restored. A pre-restore snapshot was kept for rollback.' });
       setRestoreDialog(null);
       await load();
-    } catch (error: any) {
-      setNotice({ tone: 'error', message: error?.message || 'Settings restore failed; League kept current values.' });
+    } catch (error) {
+      setNotice({ tone: 'error', message: errorMessage(error, 'Settings restore failed; League kept current values.') });
     } finally {
       setBusy('');
     }
@@ -194,13 +197,13 @@ export default function SafeToolsPanel() {
             setNotice({ tone: 'info', message: 'Snapshot deleted.' });
             return load();
           })
-          .catch((error: any) => setNotice({ tone: 'error', message: error?.message || 'Could not delete backup.' }))
+          .catch((error) => setNotice({ tone: 'error', message: errorMessage(error, 'Could not delete backup.') }))
           .finally(() => setBusy(''));
       },
     });
   };
 
-  const chooseReward = async (group: Record<string, any>, reward: Record<string, any>) => {
+  const chooseReward = async (group: Record<string, unknown>, reward: Record<string, unknown>) => {
     const grantId = String(group.grantId || group.id || '');
     const groupId = String(group.rewardGroupId || group.groupId || reward.groupId || '');
     const rewardId = String(reward.id || reward.rewardId || reward.itemId || '');
@@ -210,8 +213,8 @@ export default function SafeToolsPanel() {
       await selectPendingReward(grantId, groupId, [rewardId]);
       setNotice({ tone: 'success', message: 'Reward selection sent to League.' });
       await load();
-    } catch (error: any) {
-      setNotice({ tone: 'error', message: error?.message || 'League rejected the reward selection.' });
+    } catch (error) {
+      setNotice({ tone: 'error', message: errorMessage(error, 'League rejected the reward selection.') });
     } finally {
       setBusy('');
     }
@@ -230,13 +233,14 @@ export default function SafeToolsPanel() {
           tabIndex={-1}
           aria-labelledby="restore-snapshot-title"
           aria-modal="true"
-          onClick={() => setRestoreDialog(null)}
+          onClick={() => { if (!busy.startsWith('execute-restore')) setRestoreDialog(null); }}
         >
           <div
+            aria-busy={busy.startsWith('execute-restore')}
             className="hextech-modal max-w-lg w-full p-5 space-y-4 shadow-2xl relative overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="absolute top-0 left-0 right-0 h-1 bg-primary shadow-[0_0_12px_#c8aa6e]" />
+            <div className="absolute top-0 left-0 right-0 h-1 bg-primary shadow-[0_0_12px_rgba(6, 182, 212,0.5)]" />
 
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-2.5">
@@ -250,8 +254,9 @@ export default function SafeToolsPanel() {
               </div>
               <button
                 type="button"
+                disabled={busy.startsWith('execute-restore')}
                 onClick={() => setRestoreDialog(null)}
-                className="p-1 rounded-lg hover:bg-white/10 text-text-dim hover:text-white"
+                className="p-1 rounded-lg hover:bg-white/10 text-text-dim hover:text-white disabled:opacity-40"
                 aria-label="Close dialog"
               >
                 <X className="w-4 h-4" />
@@ -294,8 +299,9 @@ export default function SafeToolsPanel() {
             <div className="flex justify-end gap-2.5 pt-2">
               <button
                 type="button"
+                disabled={busy.startsWith('execute-restore')}
                 onClick={() => setRestoreDialog(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-text-muted hover:text-white bg-white/[0.04] hover:bg-white/[0.08] transition border border-white/[0.06]"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-text-muted hover:text-white bg-white/[0.04] hover:bg-white/[0.08] transition border border-white/[0.06] disabled:opacity-40"
               >
                 Cancel
               </button>
@@ -462,15 +468,22 @@ export default function SafeToolsPanel() {
               </div>
             ))}
           </div>
-          {!loading && backups.length === 0 && (
-            <p className="text-xs text-text-dim italic">No snapshots yet. Create one before changing League settings.</p>
+          {loading && backups.length === 0 ? (
+            <SkeletonRowList count={2} />
+          ) : !loading && backups.length === 0 && (
+            <EmptyState
+              size="compact"
+              icon={Archive}
+              title="No setting snapshots yet"
+              description="Create a local snapshot before editing League settings so you can roll back safely."
+            />
           )}
         </div>
 
         {/* Pending Rewards Card */}
         <div className="glass-card p-4 rounded-xl border border-white/5 space-y-3">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-400">
+            <div className="w-8 h-8 rounded-lg bg-cyan-500/15 flex items-center justify-center text-cyan-300">
               <Gift className="w-4 h-4" />
             </div>
             <div>
@@ -479,8 +492,15 @@ export default function SafeToolsPanel() {
             </div>
           </div>
 
-          {!loading && rewards.length === 0 && (
-            <p className="text-xs text-text-dim italic">No selectable pending rewards available.</p>
+          {loading && rewards.length === 0 ? (
+            <SkeletonRowList count={2} />
+          ) : !loading && rewards.length === 0 && (
+            <EmptyState
+              size="compact"
+              icon={Gift}
+              title="No pending reward choices"
+              description="Selectable League reward grants will appear here when waiting for a choice."
+            />
           )}
 
           <div className="space-y-3 max-h-60 overflow-y-auto">

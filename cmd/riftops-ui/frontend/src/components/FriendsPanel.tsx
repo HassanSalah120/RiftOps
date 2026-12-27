@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePolling } from '../hooks/usePolling';
 import { ChevronDown, ChevronUp, Circle, Loader2, RefreshCw, Search, Star, Users, WifiOff } from 'lucide-react';
 import { fetchLCUFriends } from '../api';
-import { useLCUConnection } from './lcuConnectionContext';
+import { useLCUConnection } from '../context/lcuConnectionContext';
+import { errorMessage } from '../lib/errors';
+import { EmptyState, ProfileAvatar } from './DesignPrimitives';
 
 type Friend = {
   id?: string;
@@ -122,8 +125,8 @@ export default function FriendsPanel({ connected, id }: { connected: boolean; id
       const body = await fetchLCUFriends();
       setFriends(normalizeFriendsPayload(body));
       setError('');
-    } catch (reason: any) {
-      setError(reason?.message || 'Friends are unavailable.');
+    } catch (reason) {
+      setError(errorMessage(reason, 'Friends are unavailable.'));
       setFriends([]);
     } finally {
       setLoading(false);
@@ -131,11 +134,10 @@ export default function FriendsPanel({ connected, id }: { connected: boolean; id
   }, [collapsed, connected, pageVisible]);
 
   useEffect(() => {
-    if (!connected || !pageVisible || collapsed) return undefined;
+    if (!connected || !pageVisible || collapsed) return;
     void refresh();
-    const timer = window.setInterval(() => void refresh(), Math.max(10000, pollInterval * 2));
-    return () => window.clearInterval(timer);
-  }, [collapsed, connected, pageVisible, pollInterval, refresh]);
+  }, [collapsed, connected, pageVisible, refresh]);
+  usePolling(refresh, Math.max(10000, pollInterval * 2), connected && pageVisible && !collapsed);
 
   const onlineCount = useMemo(() => friends.filter((friend) => ['chat', 'online', 'away', 'mobile'].includes((friend.availability || '').toLowerCase())).length, [friends]);
   const visibleFriends = useMemo(() => friends
@@ -176,7 +178,11 @@ export default function FriendsPanel({ connected, id }: { connected: boolean; id
         </button>
       </div>
 
-      {!collapsed && !connected && <div className="friends-panel__empty"><WifiOff /><span>Connect to League Client to load your friend list.</span></div>}
+      {!collapsed && !connected && (
+        <div className="p-3">
+          <EmptyState size="compact" icon={WifiOff} title="League Client offline" description="Connect League Client to load your friend list and live activity." />
+        </div>
+      )}
       {!collapsed && connected && <>
         <div className="friends-panel__tools">
           <div className="friends-panel__search"><Search /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search friends" aria-label="Search friends" /></div>
@@ -187,14 +193,29 @@ export default function FriendsPanel({ connected, id }: { connected: boolean; id
           </div>
         </div>
         {loading && friends.length === 0 && <div className="friends-panel__empty"><Loader2 className="animate-spin" /><span>Loading friends…</span></div>}
-        {!loading && visibleFriends.length === 0 && <div className="friends-panel__empty"><Users /><span>{error || (query ? 'No friends match your search.' : 'No friends are available.')}</span></div>}
+        {!loading && visibleFriends.length === 0 && (
+          <div className="p-3">
+            <EmptyState
+              size="compact"
+              icon={Users}
+              title={error ? 'Could not load friends' : query ? 'No matching friends' : filter === 'online' ? 'No friends online' : filter === 'favorites' ? 'No favorite friends' : 'Friend list is empty'}
+              description={error || (query ? 'Try another name or clear your search.' : filter !== 'all' ? 'Switch back to All to inspect your full friend roster.' : 'Friends added in League will appear here automatically.')}
+              action={query ? <button type="button" className="btn-secondary" onClick={() => setQuery('')}>Clear search</button> : filter !== 'all' ? <button type="button" className="btn-secondary" onClick={() => setFilter('all')}>Show all</button> : undefined}
+            />
+          </div>
+        )}
         {visibleFriends.length > 0 && <div className="friends-panel__list">{visibleFriends.map((friend, index) => {
           const name = displayName(friend, streamerMode, index);
           const friendId = friend.puuid || friend.id || name;
           const favorite = favorites.has(friendId);
           const iconId = friend.profileIconId || friend.iconId;
           return <div className="friends-panel__friend" key={friendId || `${name}-${index}`}>
-            {iconId ? <img className="friends-panel__avatar" src={`/lol-game-data/assets/v1/profile-icons/${iconId}.jpg`} alt="" width="36" height="36" loading="lazy" /> : <span className={`friends-panel__status ${statusTone(friend.availability)}`}><Circle /></span>}
+            <ProfileAvatar
+              iconId={iconId}
+              size={36}
+              className="friends-panel__avatar"
+              fallback={<span className={`friends-panel__status ${statusTone(friend.availability)}`}><Circle /></span>}
+            />
             <span className="friends-panel__copy"><strong>{name}</strong><small>{friend.productName || friend.product || statusLabel(friend.availability)}</small></span>
             <span className={`friends-panel__availability ${statusTone(friend.availability)}`}>{statusLabel(friend.availability)}</span>
             <button type="button" className={`friends-panel__favorite ${favorite ? 'is-favorite' : ''}`} onClick={() => toggleFavorite(friend)} aria-label={favorite ? `Remove ${name} from favorites` : `Favorite ${name}`}><Star /></button>

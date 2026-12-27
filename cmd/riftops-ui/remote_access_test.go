@@ -1,5 +1,3 @@
-
-
 package main
 
 import (
@@ -227,6 +225,40 @@ func TestOriginValidationRequiresExactHTTPSHost(t *testing.T) {
 	}
 }
 
+func TestDesktopOriginRequiresThisListener(t *testing.T) {
+	for _, test := range []struct {
+		origin string
+		host   string
+		valid  bool
+	}{
+		{"http://127.0.0.1:24080", "127.0.0.1:24080", true},
+		{"http://127.0.0.1:5173", "127.0.0.1:24080", false},
+		{"http://localhost:24080", "127.0.0.1:24080", false},
+		{"https://127.0.0.1:24080", "127.0.0.1:24080", false},
+		{"http://evil.example", "127.0.0.1:24080", false},
+	} {
+		if got := isLocalOrigin(test.origin, test.host); got != test.valid {
+			t.Errorf("isLocalOrigin(%q, %q)=%v, want %v", test.origin, test.host, got, test.valid)
+		}
+	}
+	called := false
+	handler := originCheck(func(w http.ResponseWriter, _ *http.Request) { called = true; w.WriteHeader(http.StatusNoContent) })
+	rejected := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:24080/api/lcu/dodge", nil)
+	rejected.Header.Set("Origin", "http://127.0.0.1:5173")
+	rejectedRecorder := httptest.NewRecorder()
+	handler(rejectedRecorder, rejected)
+	if rejectedRecorder.Code != http.StatusForbidden || called {
+		t.Fatalf("other localhost origin was accepted: code=%d called=%v", rejectedRecorder.Code, called)
+	}
+	allowed := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:24080/api/lcu/dodge", nil)
+	allowed.Header.Set("Origin", "http://127.0.0.1:24080")
+	allowedRecorder := httptest.NewRecorder()
+	handler(allowedRecorder, allowed)
+	if allowedRecorder.Code != http.StatusNoContent || !called {
+		t.Fatalf("dashboard origin was rejected: code=%d called=%v", allowedRecorder.Code, called)
+	}
+}
+
 func TestRemoteMutationRequiresSameOrigin(t *testing.T) {
 	called := false
 	handler := originCheck(func(w http.ResponseWriter, _ *http.Request) { called = true; w.WriteHeader(http.StatusNoContent) })
@@ -283,7 +315,7 @@ func TestRemoteSecurityHeadersAllowOnlyKnownAssetHosts(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
 	policy := recorder.Header().Get("Content-Security-Policy")
-	for _, expected := range []string{"img-src 'self' data:", "https://ddragon.leagueoflegends.com", "https://raw.communitydragon.org", "connect-src 'self'"} {
+	for _, expected := range []string{"img-src 'self' data:", "font-src 'self' data:", "https://ddragon.leagueoflegends.com", "https://raw.communitydragon.org", "connect-src 'self'"} {
 		if !strings.Contains(policy, expected) {
 			t.Errorf("CSP missing %q: %s", expected, policy)
 		}

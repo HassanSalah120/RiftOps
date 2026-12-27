@@ -30,7 +30,9 @@ import {
   type QueuePresetsResponse,
   type RolePreset,
 } from '../api';
-import { useLCUConnection } from './lcuConnectionContext';
+import { useLCUConnection } from '../context/lcuConnectionContext';
+import { errorMessage } from '../lib/errors';
+import GlassSelect from './GlassSelect';
 
 type Toast = (message: string, type?: 'info' | 'success' | 'error') => void;
 type EventTone = 'neutral' | 'success' | 'danger';
@@ -175,8 +177,8 @@ export default function ClientControlRoom({ onOpenQoL, onOpenLive, onOpenHistory
       recordEvent(success, phaseLabel(phase), 'success');
       showToast(success, 'success');
       await refresh();
-    } catch (reason: any) {
-      const message = reason?.message || 'League rejected the action.';
+    } catch (reason) {
+      const message = errorMessage(reason, 'League rejected the action.');
       recordEvent('Action unavailable', message, 'danger');
       showToast(message, 'error');
     } finally {
@@ -198,8 +200,8 @@ export default function ClientControlRoom({ onOpenQoL, onOpenLive, onOpenHistory
       setRolesDirty(false);
       recordEvent(remoteClient ? 'Lobby roles applied' : `${queueLabel} profile saved`, `${firstRole} / ${secondRole}${phase === 'Lobby' ? ' · applied to lobby' : ''}`, 'success');
       showToast(remoteClient ? 'Role preferences applied to the current lobby.' : `${queueLabel} profile saved${phase === 'Lobby' ? ' and applied' : ''}.`, 'success');
-    } catch (reason: any) {
-      const message = reason?.message || 'Queue profile could not be saved.';
+    } catch (reason) {
+      const message = errorMessage(reason, 'Queue profile could not be saved.');
       recordEvent('Queue profile unavailable', message, 'danger');
       showToast(message, 'error');
     } finally {
@@ -230,8 +232,8 @@ export default function ClientControlRoom({ onOpenQoL, onOpenLive, onOpenHistory
           try {
             await lcuAutoRoles(firstRole, secondRole);
             setRolesDirty(false);
-          } catch (reason: any) {
-            const message = reason?.message || 'Role preferences were not applied.';
+          } catch (reason) {
+            const message = errorMessage(reason, 'Role preferences were not applied.');
             recordEvent('Role preferences skipped', message, 'neutral');
           }
         }
@@ -285,15 +287,38 @@ export default function ClientControlRoom({ onOpenQoL, onOpenLive, onOpenHistory
         <div className="control-room__profile">
           <div className="control-room__eyebrow"><Swords /> QUICK QUEUE SETUP</div>
           <div className="control-room__profile-row">
-            <select value={queue} onChange={(event) => { setQueue(event.target.value); setRolesDirty(false); const next = presets?.presets?.[event.target.value]; if (next) { setFirstRole(next.first); setSecondRole(next.second); } }} aria-label="Queue profile">
-              {availableQueues.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select>
-            <select value={firstRole} onChange={(event) => { setFirstRole(event.target.value); setRolesDirty(true); }} aria-label="Primary role">
-              {ROLE_OPTIONS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select>
-            <select value={secondRole} onChange={(event) => { setSecondRole(event.target.value); setRolesDirty(true); }} aria-label="Secondary role">
-              {ROLE_OPTIONS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select>
+            <GlassSelect
+              value={queue}
+              onChange={(val) => { setQueue(val); setRolesDirty(false); const next = presets?.presets?.[val]; if (next) { setFirstRole(next.first); setSecondRole(next.second); } }}
+              ariaLabel="Queue profile"
+              searchable={false}
+              className="flex-1 min-w-[140px]"
+              options={availableQueues.map(([key, label]) => ({ value: key, label, icon: <Swords className="w-3.5 h-3.5 text-cyan-300" /> }))}
+            />
+            <GlassSelect
+              value={firstRole}
+              onChange={(val) => { setFirstRole(val); setRolesDirty(true); }}
+              ariaLabel="Primary role"
+              menuTitle="Primary lane"
+              layout="grid"
+              columns={2}
+              minMenuWidth={260}
+              searchable={false}
+              className="min-w-[120px]"
+              options={ROLE_OPTIONS.map(([key, label]) => ({ value: key, label, accentColor: '#22d3ee' }))}
+            />
+            <GlassSelect
+              value={secondRole}
+              onChange={(val) => { setSecondRole(val); setRolesDirty(true); }}
+              ariaLabel="Secondary role"
+              menuTitle="Secondary lane"
+              layout="grid"
+              columns={2}
+              minMenuWidth={260}
+              searchable={false}
+              className="min-w-[120px]"
+              options={ROLE_OPTIONS.map(([key, label]) => ({ value: key, label, accentColor: '#22d3ee' }))}
+            />
             <button type="button" className="control-room__save" onClick={() => void applyQueueProfile()} disabled={busy !== '' || !connected}><Save />{busy === 'profile' ? 'Applying' : remoteClient ? 'Apply' : 'Save'}</button>
           </div>
           <small>{connected ? `${queueLabel} · ${state?.firstRole || firstRole} / ${state?.secondRole || secondRole}${remoteClient ? ' · this lobby only' : ''}` : 'Open League Client to apply queue preferences.'}</small>

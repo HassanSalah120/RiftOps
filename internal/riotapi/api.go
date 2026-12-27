@@ -258,10 +258,10 @@ func GetAccountByRiotID(regionCode, gameName, tagLine string) (*Account, error) 
 	if !ok {
 		routing = "americas"
 	}
-	url := fmt.Sprintf("https://%s.api.riotgames.com/riot/account/v1/accounts/by-riot-id/%s/%s",
-		routing, gameName, tagLine)
-	slog.Debug("riotapi: GetAccountByRiotID", "url", url)
-	body, err := doRequest(url)
+	endpoint := fmt.Sprintf("https://%s.api.riotgames.com/riot/account/v1/accounts/by-riot-id/%s/%s",
+		routing, url.PathEscape(strings.TrimSpace(gameName)), url.PathEscape(strings.TrimSpace(tagLine)))
+	slog.Debug("riotapi: GetAccountByRiotID", "url", endpoint)
+	body, err := doRequest(endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -278,9 +278,9 @@ func GetSummonerByPUUID(regionCode, puuid string) (*Summoner, error) {
 	if !ok {
 		platform = "na1"
 	}
-	url := fmt.Sprintf("https://%s.api.riotgames.com/lol/summoner/v4/summoners/by-puuid/%s",
-		platform, puuid)
-	body, err := doRequest(url)
+	endpoint := fmt.Sprintf("https://%s.api.riotgames.com/lol/summoner/v4/summoners/by-puuid/%s",
+		platform, url.PathEscape(strings.TrimSpace(puuid)))
+	body, err := doRequest(endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -300,9 +300,9 @@ func GetChampionMastery(regionCode, puuid string, count int) ([]ChampionMastery,
 	if count <= 0 || count > 20 {
 		count = 6
 	}
-	url := fmt.Sprintf("https://%s.api.riotgames.com/lol/champion-mastery/v4/champion-masteries/by-puuid/%s/top?count=%d",
-		platform, puuid, count)
-	body, err := doRequest(url)
+	endpoint := fmt.Sprintf("https://%s.api.riotgames.com/lol/champion-mastery/v4/champion-masteries/by-puuid/%s/top?count=%d",
+		platform, url.PathEscape(strings.TrimSpace(puuid)), count)
+	body, err := doRequest(endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -319,9 +319,9 @@ func GetLeagueEntries(regionCode, summonerID string) ([]LeagueEntry, error) {
 	if !ok {
 		platform = "na1"
 	}
-	url := fmt.Sprintf("https://%s.api.riotgames.com/lol/league/v4/entries/by-summoner/%s",
-		platform, summonerID)
-	body, err := doRequest(url)
+	endpoint := fmt.Sprintf("https://%s.api.riotgames.com/lol/league/v4/entries/by-summoner/%s",
+		platform, url.PathEscape(strings.TrimSpace(summonerID)))
+	body, err := doRequest(endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -338,9 +338,9 @@ func GetCurrentGame(regionCode, puuid string) (*CurrentGameInfo, error) {
 	if !ok {
 		platform = "na1"
 	}
-	url := fmt.Sprintf("https://%s.api.riotgames.com/lol/spectator/v5/active-games/by-summoner/%s",
-		platform, puuid)
-	body, err := doRequest(url)
+	endpoint := fmt.Sprintf("https://%s.api.riotgames.com/lol/spectator/v5/active-games/by-summoner/%s",
+		platform, url.PathEscape(strings.TrimSpace(puuid)))
+	body, err := doRequest(endpoint)
 	if err != nil {
 		return nil, err
 	}

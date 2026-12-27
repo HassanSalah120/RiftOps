@@ -1,11 +1,13 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import '@fontsource-variable/manrope'
 import './index.css'
-import './workflows.css'
+import './styles/workflows.css'
+import './styles/cinematic.css'
 import App from './App.tsx'
-import { LCUConnectionProvider } from './components/LCUProvider'
-import { LocaleProvider } from './locale'
-import { registerServiceWorker } from './pwa'
+import { LCUConnectionProvider } from './context/LCUProvider'
+import { LocaleProvider } from './context/locale'
+import { registerServiceWorker } from './lib/pwa'
 
 registerServiceWorker();
 

@@ -13,9 +13,10 @@ type QueueRank struct {
 
 // AccountRank holds the last successful League read, not authentication data.
 type AccountRank struct {
-	Solo      QueueRank `json:"solo"`
-	Flex      QueueRank `json:"flex"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	Solo          QueueRank `json:"solo"`
+	Flex          QueueRank `json:"flex"`
+	ProfileIconID int       `json:"profileIconId,omitempty"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 // AccountCurrencies holds cached wallet balances for an account.

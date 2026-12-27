@@ -4,6 +4,7 @@ import (
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -14,12 +15,57 @@ import (
 // The methods in this file are intentionally small, typed wrappers around
 // known League client surfaces. They are not a general-purpose LCU proxy.
 
+func isMissingRouteError(err error) bool {
+	var lcuErr *LCUError
+	return errors.As(err, &lcuErr) && (lcuErr.StatusCode == http.StatusNotFound || lcuErr.StatusCode == http.StatusMethodNotAllowed)
+}
+
 func (lf *Lockfile) FetchFriendRequests(ctx context.Context) ([]byte, error) {
+	body, err := lf.DoRequest(ctx, http.MethodGet, "/lol-chat/v2/friend-requests")
+	if err == nil || !isMissingRouteError(err) {
+		return body, err
+	}
 	return lf.DoRequest(ctx, http.MethodGet, "/lol-chat/v1/friend-requests")
+}
+
+func (lf *Lockfile) FetchChatSession(ctx context.Context) ([]byte, error) {
+	return lf.DoRequest(ctx, http.MethodGet, "/lol-chat/v1/session")
 }
 
 func (lf *Lockfile) FetchFriendGroups(ctx context.Context) ([]byte, error) {
 	return lf.DoRequest(ctx, http.MethodGet, "/lol-chat/v1/friend-groups")
+}
+
+func isValidPUUID(value string) bool {
+	if len(value) < 32 || len(value) > 64 {
+		return false
+	}
+	hasHyphen := false
+	for _, r := range value {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'f', r >= 'A' && r <= 'F':
+		case r == '-':
+			hasHyphen = true
+		default:
+			return false
+		}
+	}
+	return hasHyphen || len(value) == 32
+}
+
+func validateFriendRequestTarget(value string) (string, bool, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", false, fmt.Errorf("friend request id is required")
+	}
+	if _, err := strconv.ParseInt(value, 10, 64); err == nil {
+		id, numErr := validateNumericID(value, "friend request id")
+		return strconv.FormatInt(id, 10), false, numErr
+	}
+	if isValidPUUID(value) {
+		return value, true, nil
+	}
+	return "", false, fmt.Errorf("friend request id must be a positive integer or PUUID")
 }
 
 func validateNumericID(value string, label string) (int64, error) {
@@ -35,22 +81,34 @@ func validateNumericID(value string, label string) (int64, error) {
 }
 
 func (lf *Lockfile) UpdateFriendRequest(ctx context.Context, pid, direction string) error {
-	if _, err := validateNumericID(pid, "friend request id"); err != nil {
+	target, isUUID, err := validateFriendRequestTarget(pid)
+	if err != nil {
 		return err
 	}
 	direction = strings.ToLower(strings.TrimSpace(direction))
 	if direction != "both" && direction != "in" && direction != "out" {
 		return fmt.Errorf("friend request direction must be both, in, or out")
 	}
-	_, err := lf.doJSON(ctx, http.MethodPut, "/lol-chat/v1/friend-requests/"+url.PathEscape(strings.TrimSpace(pid)), map[string]string{"direction": direction})
+	escaped := url.PathEscape(target)
+	if isUUID {
+		_, err = lf.doJSON(ctx, http.MethodPut, "/lol-chat/v2/friend-requests/"+escaped, map[string]string{"direction": direction})
+		return err
+	}
+	_, err = lf.doJSON(ctx, http.MethodPut, "/lol-chat/v1/friend-requests/"+escaped, map[string]string{"direction": direction})
 	return err
 }
 
 func (lf *Lockfile) DeleteFriendRequest(ctx context.Context, pid string) error {
-	if _, err := validateNumericID(pid, "friend request id"); err != nil {
+	target, isUUID, err := validateFriendRequestTarget(pid)
+	if err != nil {
 		return err
 	}
-	_, err := lf.DoRequest(ctx, http.MethodDelete, "/lol-chat/v1/friend-requests/"+url.PathEscape(strings.TrimSpace(pid)))
+	escaped := url.PathEscape(target)
+	if isUUID {
+		_, err = lf.DoRequest(ctx, http.MethodDelete, "/lol-chat/v2/friend-requests/"+escaped)
+		return err
+	}
+	_, err = lf.DoRequest(ctx, http.MethodDelete, "/lol-chat/v1/friend-requests/"+escaped)
 	return err
 }
 

@@ -1,7 +1,7 @@
 ﻿"""Capture high-resolution showcase screenshots from running RiftOps desktop app.
 
 Attaches to the interactive default desktop in WinSta0, cycles through all major
-features, captures clean 1280x800 PNG images, and saves to assets/screenshots.
+features, captures clean 1280x800 PNG images, and saves to docs/assets/screenshots.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import win32con
 from PIL import Image, ImageGrab
 
 ROOT = Path(__file__).resolve().parents[1]
-SCREENSHOTS_DIR = ROOT / "assets" / "screenshots"
+SCREENSHOTS_DIR = ROOT / "docs" / "assets" / "screenshots"
 
 TABS = {
     "dashboard": 200,

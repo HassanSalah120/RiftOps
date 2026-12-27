@@ -198,12 +198,14 @@ func duckDNSAddressQuery(hostname, token, address string) url.Values {
 	return query
 }
 
+var duckDNSClient = &http.Client{Timeout: 15 * time.Second}
+
 func updateDuckDNS(ctx context.Context, query url.Values) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, duckDNSBaseURL+"?"+query.Encode(), nil)
 	if err != nil {
 		return err
 	}
-	response, err := (&http.Client{Timeout: 15 * time.Second}).Do(request)
+	response, err := duckDNSClient.Do(request)
 	if err != nil {
 		return err
 	}

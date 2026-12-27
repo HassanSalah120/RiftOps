@@ -1,6 +1,7 @@
 package riotclient
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -9,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -60,13 +63,56 @@ type GameClientData struct {
 type GameData struct {
 	GameID     StringID       `json:"gameId,omitempty"`
 	GameTime   float64        `json:"gameTime,omitempty"`
-	QueueID    int            `json:"queueId,omitempty"`
+	QueueID    flexInt        `json:"queueId,omitempty"`
 	GameMode   string         `json:"gameMode,omitempty"`
 	MapName    string         `json:"mapName,omitempty"`
-	MapNumber  int            `json:"mapNumber,omitempty"`
+	MapNumber  flexInt        `json:"mapNumber,omitempty"`
 	Mode       string         `json:"mode,omitempty"`
 	PlatformID string         `json:"platformId,omitempty"`
 	Arena      map[string]any `json:"arena,omitempty"`
+}
+
+// flexInt accepts the number, decimal, and string forms League uses for ids
+// and scores. A value that is not a number becomes zero so one odd field
+// cannot reject the rest of the live match.
+type flexInt int
+
+func (n *flexInt) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*n = 0
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var text string
+		if err := json.Unmarshal(trimmed, &text); err != nil {
+			*n = 0
+			return nil
+		}
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+		if err != nil {
+			*n = 0
+			return nil
+		}
+		*n = flexInt(parsed)
+		return nil
+	}
+	var number json.Number
+	if err := json.Unmarshal(trimmed, &number); err != nil {
+		*n = 0
+		return nil
+	}
+	if whole, err := number.Int64(); err == nil {
+		*n = flexInt(whole)
+		return nil
+	}
+	fraction, err := number.Float64()
+	if err != nil {
+		*n = 0
+		return nil
+	}
+	*n = flexInt(fraction)
+	return nil
 }
 
 // StringID accepts both the numeric and string gameId shapes used by recent
@@ -90,31 +136,32 @@ func (id *StringID) UnmarshalJSON(data []byte) error {
 type ActiveGamePlayer struct {
 	SummonerName   string         `json:"summonerName,omitempty"`
 	ChampionName   string         `json:"championName,omitempty"`
-	Level          int            `json:"level,omitempty"`
+	Level          flexInt        `json:"level,omitempty"`
 	CurrentGold    float64        `json:"currentGold,omitempty"`
 	ChampionStats  ChampionStats  `json:"championStats,omitempty"`
-	SummonerSpells []GameSpell    `json:"summonerSpells,omitempty"`
-	FullRunes      []GameRune     `json:"fullRunes,omitempty"`
+	SummonerSpells flexibleSpells `json:"summonerSpells,omitempty"`
+	FullRunes      flexibleRunes  `json:"fullRunes,omitempty"`
 	Abilities      map[string]any `json:"abilities,omitempty"`
 }
 
 type GamePlayer struct {
-	SummonerName   string      `json:"summonerName,omitempty"`
-	ChampionName   string      `json:"championName,omitempty"`
-	Team           string      `json:"team,omitempty"`
-	Position       string      `json:"position,omitempty"`
-	Level          int         `json:"level,omitempty"`
-	IsBot          bool        `json:"isBot,omitempty"`
-	IsDead         bool        `json:"isDead,omitempty"`
-	Items          []GameItem  `json:"items,omitempty"`
-	Scores         GameScores  `json:"scores,omitempty"`
-	SummonerSpells []GameSpell `json:"summonerSpells,omitempty"`
+	SummonerName   string         `json:"summonerName,omitempty"`
+	ChampionName   string         `json:"championName,omitempty"`
+	Team           string         `json:"team,omitempty"`
+	Position       string         `json:"position,omitempty"`
+	Level          flexInt        `json:"level,omitempty"`
+	IsBot          bool           `json:"isBot,omitempty"`
+	IsDead         bool           `json:"isDead,omitempty"`
+	Items          []GameItem     `json:"items,omitempty"`
+	Scores         GameScores     `json:"scores,omitempty"`
+	SummonerSpells flexibleSpells `json:"summonerSpells,omitempty"`
 }
 
 type ChampionStats struct {
 	AbilityPower float64 `json:"abilityPower,omitempty"`
 	AttackDamage float64 `json:"attackDamage,omitempty"`
 	Armor        float64 `json:"armor,omitempty"`
+	MagicResist  float64 `json:"magicResist,omitempty"`
 	AttackSpeed  float64 `json:"attackSpeed,omitempty"`
 	Health       float64 `json:"health,omitempty"`
 	HealthMax    float64 `json:"healthMax,omitempty"`
@@ -129,33 +176,123 @@ type GameSpell struct {
 	AbilitySlot     string `json:"abilitySlot,omitempty"`
 }
 
+// flexibleSpells accepts the legacy summoner-spell array and the current
+// object form {"summonerSpellOne": {...}, "summonerSpellTwo": {...}}.
+type flexibleSpells []GameSpell
+
+func (spells *flexibleSpells) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*spells = nil
+		return nil
+	}
+	if trimmed[0] == '[' {
+		var items []GameSpell
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			*spells = nil
+			return nil
+		}
+		*spells = items
+		return nil
+	}
+	var object map[string]GameSpell
+	if err := json.Unmarshal(trimmed, &object); err != nil {
+		*spells = nil
+		return nil
+	}
+	keys := make([]string, 0, len(object))
+	for key := range object {
+		keys = append(keys, key)
+	}
+	sort.SliceStable(keys, func(i, j int) bool {
+		return spellKeyOrder(keys[i]) < spellKeyOrder(keys[j])
+	})
+	items := make([]GameSpell, 0, len(keys))
+	for _, key := range keys {
+		items = append(items, object[key])
+	}
+	*spells = items
+	return nil
+}
+
+func spellKeyOrder(key string) string {
+	switch strings.ToLower(key) {
+	case "summonerspellone":
+		return "0"
+	case "summonerspelltwo":
+		return "1"
+	default:
+		return "2" + strings.ToLower(key)
+	}
+}
+
+// flexibleRunes accepts a rune array, the current rune-tree object, and the
+// empty object League publishes when a mode has no rune page. An unfamiliar
+// rune tree is skipped so it cannot blank the rest of the scoreboard.
+type flexibleRunes []GameRune
+
+func (runes *flexibleRunes) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}")) || bytes.Equal(trimmed, []byte("[]")) {
+		*runes = nil
+		return nil
+	}
+	if trimmed[0] == '[' {
+		var items []GameRune
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			*runes = nil
+			return nil
+		}
+		*runes = items
+		return nil
+	}
+	var object struct {
+		GeneralRunes []GameRune `json:"generalRunes"`
+		Keystone     *GameRune  `json:"keystone"`
+		StatRunes    []GameRune `json:"statRunes"`
+	}
+	if err := json.Unmarshal(trimmed, &object); err != nil {
+		*runes = nil
+		return nil
+	}
+	items := make([]GameRune, 0, len(object.GeneralRunes)+len(object.StatRunes)+1)
+	if object.Keystone != nil {
+		items = append(items, *object.Keystone)
+	}
+	items = append(items, object.GeneralRunes...)
+	items = append(items, object.StatRunes...)
+	*runes = items
+	return nil
+}
+
 type GameRune struct {
-	Name        string `json:"name,omitempty"`
-	Description string `json:"description,omitempty"`
-	SummonerID  int    `json:"summonerId,omitempty"`
+	Name        string  `json:"name,omitempty"`
+	Description string  `json:"description,omitempty"`
+	SummonerID  flexInt `json:"summonerId,omitempty"`
 }
 
 type GameItem struct {
-	ID          int    `json:"itemID,omitempty"`
-	Count       int    `json:"count,omitempty"`
-	DisplayName string `json:"displayName,omitempty"`
-	Price       int    `json:"price,omitempty"`
-	CanUse      bool   `json:"canUse,omitempty"`
-	Consumed    bool   `json:"consumed,omitempty"`
+	ID          flexInt  `json:"itemID,omitempty"`
+	Count       flexInt  `json:"count,omitempty"`
+	DisplayName string   `json:"displayName,omitempty"`
+	Price       flexInt  `json:"price,omitempty"`
+	Slot        *flexInt `json:"slot,omitempty"`
+	CanUse      bool     `json:"canUse,omitempty"`
+	Consumed    bool     `json:"consumed,omitempty"`
 }
 
 type GameScores struct {
-	Kills                       int     `json:"kills,omitempty"`
-	Deaths                      int     `json:"deaths,omitempty"`
-	Assists                     int     `json:"assists,omitempty"`
+	Kills                       flexInt `json:"kills,omitempty"`
+	Deaths                      flexInt `json:"deaths,omitempty"`
+	Assists                     flexInt `json:"assists,omitempty"`
 	KillParticipation           float64 `json:"killParticipation,omitempty"`
-	CreepScore                  int     `json:"creepScore,omitempty"`
+	CreepScore                  flexInt `json:"creepScore,omitempty"`
 	WardScore                   float64 `json:"wardScore,omitempty"`
-	TotalDamageDealtToChampions int     `json:"totalDamageDealtToChampions,omitempty"`
+	TotalDamageDealtToChampions flexInt `json:"totalDamageDealtToChampions,omitempty"`
 }
 
 type GameEvent struct {
-	EventID   int     `json:"eventId,omitempty"`
+	EventID   flexInt `json:"eventId,omitempty"`
 	EventName string  `json:"eventName,omitempty"`
 	EventTime float64 `json:"eventTime,omitempty"`
 }

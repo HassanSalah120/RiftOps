@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { recommendedRoleQuestSpells, roleQuestPlan, roleQuestPlans } from '../src/roleQuest.ts';
+import { recommendedRoleQuestSpells, roleQuestPlan, roleQuestPlans } from '../src/lib/roleQuest.ts';
 
 test('Top role quest exposes the official threshold and safe Teleport loadout', () => {
   const plan = roleQuestPlan('top');

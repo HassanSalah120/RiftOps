@@ -1253,6 +1253,40 @@ func TestFetchApexCutoffs(t *testing.T) {
 	}
 }
 
+func TestParseApexLeagueTierDoesNotInventCutoff(t *testing.T) {
+	missing := parseApexLeagueTier([]byte(`{"tier":"GRANDMASTER","divisions":[{"tier":"GRANDMASTER","maxLeagueSize":700}]}`), "GRANDMASTER")
+	if missing.CutoffLP != 0 || missing.MinLP != 0 {
+		t.Fatalf("missing ladder invented a cutoff: %+v", missing)
+	}
+	floorOnly := parseApexLeagueTier([]byte(`{"divisions":[{"tier":"CHALLENGER","minLpForApexTier":500}]}`), "CHALLENGER")
+	if floorOnly.CutoffLP != 500 || floorOnly.MinLP != 500 {
+		t.Fatalf("League floor was not kept: %+v", floorOnly)
+	}
+	combined := []byte(`{"tier":"GRANDMASTER","divisions":[` +
+		`{"tier":"CHALLENGER","minLpForApexTier":800,"maxLeagueSize":200,"standings":[{"leaguePoints":5103,"position":1},{"leaguePoints":1910,"position":200}]},` +
+		`{"tier":"GRANDMASTER","minLpForApexTier":400,"maxLeagueSize":500,"standings":[{"leaguePoints":1905,"position":1},{"leaguePoints":1252,"position":500}]}` +
+		`]}`)
+	grandmaster := parseApexLeagueTier(combined, "GRANDMASTER")
+	if grandmaster.Tier != "GRANDMASTER" || grandmaster.CutoffLP != 1252 || grandmaster.MinLP != 400 {
+		t.Fatalf("grandmaster used another division: %+v", grandmaster)
+	}
+	challenger := parseApexLeagueTier(combined, "CHALLENGER")
+	if challenger.Tier != "CHALLENGER" || challenger.CutoffLP != 1910 {
+		t.Fatalf("challenger cutoff: %+v", challenger)
+	}
+	partial := parseApexLeagueTier([]byte(`{"divisions":[{"tier":"GRANDMASTER","minLpForApexTier":200,"maxLeagueSize":700,"standings":[{"leaguePoints":2569,"position":1},{"leaguePoints":1670,"position":2}]}]}`), "GRANDMASTER")
+	if partial.CutoffLP != 200 {
+		t.Fatalf("partial ladder used a listed player as the cutoff: %+v", partial)
+	}
+	encoded, err := json.Marshal(missing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "cutoffLp") || strings.Contains(string(encoded), "minLp") {
+		t.Fatalf("unknown cutoff was serialized: %s", encoded)
+	}
+}
+
 func TestLootCraftValidation(t *testing.T) {
 	lockfile := testLockfile("http://127.0.0.1:1")
 	if _, err := lockfile.FetchLCULootRecipes(context.Background(), " "); err == nil {

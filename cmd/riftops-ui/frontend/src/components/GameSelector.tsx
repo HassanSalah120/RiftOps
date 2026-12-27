@@ -1,6 +1,24 @@
-import { Check } from 'lucide-react';
 import { GAMES } from '../types';
+import GlassSelect from './GlassSelect';
+
+const games = GAMES.map(({ value, label }) => ({
+  value,
+  label,
+  icon: <img src={`/games/${value}.jpg`} className="size-7 rounded-md object-cover" alt="" />,
+}));
 
 export default function GameSelector({ value, onChange, disabled }: { value: string; onChange: (game: string) => void; disabled: boolean }) {
-  return <div className="game-picker" role="group" aria-label="Launch game">{GAMES.map((game) => <button type="button" key={game.value} disabled={disabled} aria-pressed={value === game.value} onClick={() => onChange(game.value)}><span className="game-picker__dot" style={{ backgroundColor: game.color }} aria-hidden="true" /><span>{game.label}</span>{value === game.value && <Check aria-hidden="true" />}</button>)}</div>;
+  return (
+    <GlassSelect
+      className="launch-game"
+      value={value}
+      onChange={onChange}
+      disabled={disabled}
+      options={games}
+      ariaLabel="Launch game"
+      menuTitle="Choose a game"
+      searchable={false}
+      minMenuWidth={270}
+    />
+  );
 }

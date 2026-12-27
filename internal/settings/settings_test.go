@@ -186,7 +186,7 @@ func TestUpsertProfilePreservesExistingMetadata(t *testing.T) {
 		}
 	}
 
-	if found.Name != "Full Custom Renamed" || found.RiotID != "Custom#FR1" || found.Region != "EUW" || found.AccountLabel != "New Label" || found.LoginUsername != "custom_user" {
+	if found.Name != "Full Custom Renamed" || found.RiotID != "Custom#FR1" || found.Region != "EUW1" || found.AccountLabel != "New Label" || found.LoginUsername != "custom_user" {
 		t.Fatalf("identity fields not updated properly: %+v", found)
 	}
 	if found.Patchline != "pbe" {
@@ -209,5 +209,62 @@ func TestUpsertProfilePreservesExistingMetadata(t *testing.T) {
 	}
 	if len(found.GameArgs) != 1 || found.GameArgs[0] != "-novid" {
 		t.Errorf("gameArgs not preserved: %+v", found.GameArgs)
+	}
+}
+
+func TestLaunchProfileRejectsProtectedOverrideArguments(t *testing.T) {
+	for _, bad := range [][]string{
+		{"--client-config-url=https://evil.example"},
+		{"-client-config-url=http://127.0.0.1:9999"},
+		{"--app-port=12345"},
+		{"--remoting-auth-token=secret"},
+		{"--remote-debugging-port=9222"},
+		{"   "},
+		{"--flag\n--other"},
+	} {
+		profile := NewProfile("UnsafeArgs")
+		profile.RiotClientArgs = bad
+		if err := profile.Validate(); err == nil {
+			t.Errorf("expected %v to be rejected", bad)
+		}
+	}
+
+	safe := NewProfile("SafeArgs")
+	safe.RiotClientArgs = []string{"--allow-multiple-clients", "--disable-screensaver"}
+	safe.GameArgs = []string{"--fullscreen"}
+	if err := safe.Validate(); err != nil {
+		t.Fatalf("expected safe args to be accepted, got %v", err)
+	}
+}
+
+func TestUpsertProfileExactClearsExplicitEmptyFields(t *testing.T) {
+	s := Default()
+	p := NewProfile("Exact Test")
+	p.ConnectToMUC = true
+	p.RiotClientArgs = []string{"--allow-multiple-clients"}
+	p.GameArgs = []string{"--fullscreen"}
+	p.GameStatuses = map[model.Game]model.Status{model.GameLeague: model.StatusMobile}
+	if err := s.UpsertProfile(p); err != nil {
+		t.Fatal(err)
+	}
+
+	updated := p
+	updated.ConnectToMUC = false
+	updated.RiotClientArgs = nil
+	updated.GameArgs = nil
+	updated.GameStatuses = nil
+	if err := s.UpsertProfileExact(updated); err != nil {
+		t.Fatal(err)
+	}
+
+	var got LaunchProfile
+	for _, cand := range s.Profiles {
+		if cand.ID == p.ID {
+			got = cand
+			break
+		}
+	}
+	if got.ConnectToMUC || len(got.RiotClientArgs) != 0 || len(got.GameArgs) != 0 || len(got.GameStatuses) != 0 {
+		t.Fatalf("UpsertProfileExact did not clear fields: %+v", got)
 	}
 }

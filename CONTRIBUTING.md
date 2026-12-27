@@ -1,24 +1,25 @@
 # Contributing to RiftOps
 
-Thank you for your interest in contributing to RiftOps! RiftOps is a free, open-source, local-first League of Legends operations deck designed for privacy, performance, and 100% Vanguard ban-safety.
+Thank you for your interest in contributing to RiftOps. RiftOps is a free, open-source, local-first League of Legends operations deck. The boundaries below are the ones the code has to keep. They are written out in [SAFE_FEATURES.md](SAFE_FEATURES.md).
 
 ---
 
-## ??? Core Architecture & Ban-Safe Principles
+## Architecture boundaries
 
-Every line of code in RiftOps must strictly adhere to the following non-negotiable architectural rules:
+Changes have to stay inside these rules:
 
-1. **Zero Memory Access**: We never attach to `League of Legends.exe`, read process memory, or write to RAM.
-2. **Zero DLL Injections & Hooks**: We never inject into the game, hook DirectX/Vulkan render pipelines, or modify official client files.
-3. **Official Local APIs Only**: All interactions happen through supported Riot local HTTP and WebSocket endpoints (`127.0.0.1` LCU port) and Live Game Client Data API (`127.0.0.1:2999`).
-4. **Zero Cloud Telemetry**: RiftOps runs strictly on the user''s machine. Account credentials are encrypted with native OS hardware mechanisms (**Windows DPAPI** / **macOS Keychain**). Never send telemetry or data to external servers.
+1. **No game-memory access.** Do not attach to `League of Legends.exe`, read its memory, or write into that process.
+2. **No injection or overlay hooks.** Do not inject a DLL, hook DirectX or Vulkan, or inject JavaScript or CSS into the League client.
+3. **League actions stay on the local client API.** Lobby, queue, champion select, loot, and live-game reads go through the LCU on `127.0.0.1` or the live-game API on `127.0.0.1:2999`.
+4. **Chat presence stays in the loopback proxy.** Presence masking may rewrite client-config and XMPP only inside `internal/configproxy`, `internal/chatproxy`, and `internal/presence`. The listener must remain on loopback.
+5. **No analytics and no password store.** Do not add a Riot password field or an analytics upload. Remembered logins stay in the OS-sealed session vault (Windows DPAPI or the macOS Keychain). Calls to Riot, Data Dragon, CommunityDragon, and the GitHub Releases API are the existing network exceptions.
 
 ---
 
-## ??? Development Setup
+## Development setup
 
 ### Prerequisites
-- **Go**: 1.26 or newer
+- **Go**: 1.26.6 or newer (the version in `go.mod` and CI)
 - **Node.js**: 22 or newer
 - **npm**: 10 or newer
 - **GCC / MinGW**: (Required for Windows desktop builds with CGo/WebView2)
@@ -48,9 +49,9 @@ Every line of code in RiftOps must strictly adhere to the following non-negotiab
 
 Before submitting a pull request, ensure all test suites pass:
 
-- **Go Backend Tests**:
+- **Go backend tests** (same command CI runs):
   ```bash
-  go test ./...
+  go test -race -tags desktop ./...
   ```
 
 - **Frontend Tests**:
@@ -61,7 +62,7 @@ Before submitting a pull request, ensure all test suites pass:
 
 ---
 
-## ?? Pull Request Process
+## Pull request process
 
 1. Fork the repository and create a descriptive branch:
    ```bash
@@ -69,7 +70,7 @@ Before submitting a pull request, ensure all test suites pass:
    ```
 2. Write clean, focused code following project conventions.
 3. Add unit tests for any new business logic or LCU API parsing.
-4. Ensure `go test ./...` and `npm test` pass.
+4. Ensure `go test -race -tags desktop ./...` and `npm test` pass.
 5. Submit a pull request referencing any relevant issue.
 
 Thank you for helping build a safer, better companion for the League community!

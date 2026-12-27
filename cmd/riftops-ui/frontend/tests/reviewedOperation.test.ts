@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runReviewedOperation } from '../src/reviewedOperation.ts';
+import { runReviewedOperation } from '../src/lib/reviewedOperation.ts';
 
 test('reviewed operation resumes completed/failed operations without submitting again', async () => {
   const originalFetch = globalThis.fetch;

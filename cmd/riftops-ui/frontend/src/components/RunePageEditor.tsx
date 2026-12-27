@@ -10,7 +10,8 @@ import {
   type LCURuneSlot,
   type LCURuneStyle,
 } from '../api';
-import { useDialogFocus } from './useDialogFocus';
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import { errorMessage } from '../lib/errors';
 
 type Props = {
   open: boolean;
@@ -135,8 +136,8 @@ export default function RunePageEditor({ open, page, onClose, onSaved }: Props) 
       setPrimaryChoices(choicesForSlots(styleSlots(primary), page.selectedPerkIds || []));
       setSecondaryChoices(initialSecondaryChoices(secondarySlots(secondary), page.selectedPerkIds || []));
       setStatChoices(choicesForSlots(statSlots(primary), page.selectedPerkIds || []));
-    }).catch((reason: any) => {
-      if (!cancelled) setError(reason?.message || 'Could not load League’s rune catalogue.');
+    }).catch((reason) => {
+      if (!cancelled) setError(errorMessage(reason, 'Could not load League’s rune catalogue.'));
     }).finally(() => {
       if (!cancelled) setLoading(false);
     });
@@ -223,8 +224,8 @@ export default function RunePageEditor({ open, page, onClose, onSaved }: Props) 
       await updateLCURunePage(updated);
       await onSaved(updated);
       onClose();
-    } catch (reason: any) {
-      setError(reason?.message || 'League rejected the rune page update.');
+    } catch (reason) {
+      setError(errorMessage(reason, 'League rejected the rune page update.'));
     } finally {
       setSaving(false);
     }

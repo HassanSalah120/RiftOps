@@ -66,7 +66,7 @@ export default function LogViewer({ logs, onClear: _onClear }: { logs: LogLine[]
               onClick={() => setFilter(lvl)}
               className={`px-2.5 py-1 rounded-xl text-[10px] font-bold transition cursor-pointer flex items-center gap-1 border ${
                 filter === lvl
-                  ? 'bg-primary/20 text-primary border-primary/30 shadow-[0_0_10px_rgba(168,85,247,0.2)]'
+                  ? 'bg-primary/20 text-primary border-primary/30 shadow-[0_0_10px_rgba(59, 130, 246,0.2)]'
                   : 'text-text-dim border-transparent hover:text-white hover:bg-white/[0.04]'
               }`}
               aria-pressed={filter === lvl}

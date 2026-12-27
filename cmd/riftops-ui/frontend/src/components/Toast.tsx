@@ -2,7 +2,15 @@ import { CheckCircle2, AlertCircle, Shield, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import type { Notification } from '../types';
 
-export default function Toast({ notification, onClose }: { notification: Notification | null; onClose?: () => void }) {
+export default function Toast({
+  notification,
+  onClose,
+  onPauseChange,
+}: {
+  notification: Notification | null;
+  onClose?: () => void;
+  onPauseChange?: (paused: boolean) => void;
+}) {
   if (!notification) return null;
   return createPortal(
     <div
@@ -10,6 +18,10 @@ export default function Toast({ notification, onClose }: { notification: Notific
       role={notification.type === 'error' ? 'alert' : 'status'}
       aria-live={notification.type === 'error' ? 'assertive' : 'polite'}
       aria-atomic="true"
+      onMouseEnter={() => onPauseChange?.(true)}
+      onMouseLeave={() => onPauseChange?.(false)}
+      onFocusCapture={() => onPauseChange?.(true)}
+      onBlurCapture={() => onPauseChange?.(false)}
     >
       <div className="flex items-start gap-2.5">
         {notification.type === 'success' && <CheckCircle2 className="w-4 h-4 text-success shrink-0 mt-0.5" />}

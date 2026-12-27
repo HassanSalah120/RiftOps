@@ -21,9 +21,9 @@ func destroyWebView() {}
 // pumpUIThread has no native window to probe outside Windows.
 func pumpUIThread(func()) bool { return false }
 
-func windowMinimize()       {}
-func windowToggleMaximize() {}
-func windowClose()          {}
-func windowStartDrag()      {}
+func windowMinimize()               {}
+func windowToggleMaximize()         {}
+func windowClose()                  {}
+func windowStartDrag()              {}
 func windowStartResize(edge string) {}
-func windowIsMaximized() bool { return false }
+func windowIsMaximized() bool       { return false }

@@ -3,8 +3,10 @@ import { useEffect, useState } from 'react';
 import { setLCUAvailability, setLCUStatusMessage } from '../api';
 import { ActionFeedback, type FeedbackState } from './DesignPrimitives';
 import FriendsPanel from './FriendsPanel';
-import { useLCUConnection } from './lcuConnectionContext';
+import GlassSelect from './GlassSelect';
+import { useLCUConnection } from '../context/lcuConnectionContext';
 import PWAInstallBanner from './PWAInstallBanner';
+import { errorMessage } from '../lib/errors';
 
 type Toast = (message: string, type?: 'info' | 'success' | 'error') => void;
 
@@ -28,8 +30,8 @@ export default function PhoneCompanionPanel({ showToast }: { showToast: Toast })
       await refresh();
       setFeedback({ tone: 'success', message: success });
       showToast(success, 'success');
-    } catch (reason: any) {
-      const detail = reason?.message || 'League rejected the change.';
+    } catch (reason) {
+      const detail = errorMessage(reason, 'League rejected the change.');
       setFeedback({ tone: 'error', message: detail });
       showToast(detail, 'error');
     } finally {
@@ -41,7 +43,7 @@ export default function PhoneCompanionPanel({ showToast }: { showToast: Toast })
     <section className="flex flex-col gap-3.5 p-4 rounded-2xl border border-primary/20 bg-surface/80 glass-card" aria-label="Phone social controls">
       <PWAInstallBanner />
       <div className="flex items-start gap-3 border-b border-white/[0.06] pb-3">
-        <span className="w-9 h-9 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-cyan-400 flex items-center justify-center shrink-0">
+        <span className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 flex items-center justify-center shrink-0">
           <Radio className="w-4 h-4" />
         </span>
         <div>
@@ -52,15 +54,23 @@ export default function PhoneCompanionPanel({ showToast }: { showToast: Toast })
       </div>
       <ActionFeedback state={feedback} />
       <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2.5 items-end">
-        <label className="flex flex-col gap-1 text-xs text-text-muted font-bold">
+        <div className="flex flex-col gap-1 text-xs text-text-muted font-bold">
           <span className="flex items-center gap-1.5"><Users className="w-3.5 h-3.5 text-primary" /> Availability</span>
-          <select name="phone-league-availability" value={availability} disabled={!connected || busy !== ''} onChange={(event) => setAvailability(event.target.value)} className="w-full text-xs">
-            <option value="chat">Online</option>
-            <option value="away">Away</option>
-            <option value="mobile">Mobile</option>
-            <option value="offline">Appear offline</option>
-          </select>
-        </label>
+          <GlassSelect
+            variant="field"
+            value={availability}
+            disabled={!connected || busy !== ''}
+            searchable={false}
+            ariaLabel="League availability"
+            onChange={setAvailability}
+            options={[
+              { value: 'chat', label: 'Online', icon: <span className="w-2 h-2 rounded-full bg-emerald-400" /> },
+              { value: 'away', label: 'Away', icon: <span className="w-2 h-2 rounded-full bg-cyan-400" /> },
+              { value: 'mobile', label: 'Mobile', icon: <span className="w-2 h-2 rounded-full bg-sky-400" /> },
+              { value: 'offline', label: 'Appear offline', icon: <span className="w-2 h-2 rounded-full bg-slate-400" /> },
+            ]}
+          />
+        </div>
         <button type="button" className="btn-secondary text-xs flex items-center justify-center gap-1.5 h-[38px] px-4" disabled={!connected || busy !== ''} onClick={() => void run('availability', () => setLCUAvailability(availability), 'League availability updated.')}>
           <RefreshCw className={`w-3.5 h-3.5 ${busy === 'availability' ? 'animate-spin' : ''}`} /> Apply
         </button>

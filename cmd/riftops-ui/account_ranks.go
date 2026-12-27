@@ -32,7 +32,7 @@ func profilesWithMetadata(
 	for _, profile := range profiles {
 		item := rankedLaunchProfile{LaunchProfile: profile}
 		if profile.RiotID != "" && profile.Region != "" {
-			key := featurestore.RankKey(profile.RiotID, profile.Region)
+			key := featurestore.RankKey(profile.RiotID, metadataRegion(profile.Region))
 			if rank, ok := ranks[key]; ok {
 				item.Rank = &rank
 			}
@@ -99,7 +99,7 @@ func refreshAccountMetadata(ctx context.Context, lf *riotclient.Lockfile, store 
 	honorProfile, honorErr := lf.FetchLCUHonor(ctx)
 
 	after, err := lf.FetchConnectedLeagueAccount(ctx)
-	if err != nil || after.PUUID != before.PUUID || after.Region != before.Region {
+	if err != nil || after.PUUID != before.PUUID || after.Region != before.Region || after.Region == "" {
 		return
 	}
 	current, err := readRiot(ctx)
@@ -111,7 +111,13 @@ func refreshAccountMetadata(ctx context.Context, lf *riotclient.Lockfile, store 
 		if data.AccountRanks == nil {
 			data.AccountRanks = make(map[string]featurestore.AccountRank)
 		}
-		data.AccountRanks[key] = queueRanks(entries)
+		nextRank := queueRanks(entries)
+		if after.ProfileIconID > 0 {
+			nextRank.ProfileIconID = after.ProfileIconID
+		} else if prev, ok := data.AccountRanks[key]; ok && prev.ProfileIconID > 0 {
+			nextRank.ProfileIconID = prev.ProfileIconID
+		}
+		data.AccountRanks[key] = nextRank
 
 		if walletErr == nil && len(walletBytes) > 0 {
 			var w riotclient.LCUWallet
@@ -142,6 +148,13 @@ func refreshAccountMetadata(ctx context.Context, lf *riotclient.Lockfile, store 
 		}
 		return nil
 	})
+}
+
+func metadataRegion(region string) string {
+	if normalized := riotclient.NormalizeLeagueRegion(region); normalized != "" {
+		return normalized
+	}
+	return strings.ToUpper(strings.TrimSpace(region))
 }
 
 func sameAccountRiotID(a, b string) bool {

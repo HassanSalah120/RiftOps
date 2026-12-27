@@ -1,5 +1,3 @@
-
-
 package main
 
 import (
@@ -395,6 +393,7 @@ func TestAutomationHandlersRejectWrongMethodsBeforeTouchingLCU(t *testing.T) {
 		{"presence", lcuAvailabilityHandler, http.MethodGet},
 		{"profile background", lcuProfileBackgroundHandler, http.MethodDelete},
 		{"profile icon", lcuProfileIconHandler, http.MethodGet},
+		{"cached profile icon", ddragonProfileIconHandler, http.MethodPost},
 		{"honor ballot", lcuHonorBallotHandler, http.MethodPost},
 		{"honor status", lcuHonorHandler, http.MethodPost},
 		{"apex cutoffs", lcuApexCutoffsHandler, http.MethodPost},
@@ -419,6 +418,28 @@ func TestLCUAssetProxyRejectsNonAssetPaths(t *testing.T) {
 	lcuAssetProxyHandler(recorder, request)
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("unsafe asset path returned %d, want %d", recorder.Code, http.StatusNotFound)
+	}
+}
+
+func TestDDragonProfileIconHandlerValidatesID(t *testing.T) {
+	for _, query := range []string{"", "?id=-1", "?id=abc"} {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/api/ddragon/profile-icon"+query, nil)
+		ddragonProfileIconHandler(recorder, request)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("query %q returned %d, want %d", query, recorder.Code, http.StatusBadRequest)
+		}
+	}
+}
+
+func TestValidateExternalURLAllowsOnlyHTTPS(t *testing.T) {
+	if got, err := validateExternalURL("https://op.gg/lol/summoners/euw/test-EUW"); err != nil || got == "" {
+		t.Fatalf("expected valid https URL, got %q err=%v", got, err)
+	}
+	for _, rejected := range []string{"", "javascript:alert(1)", "http://example.com", "file:///C:/Windows/win.ini"} {
+		if _, err := validateExternalURL(rejected); err == nil {
+			t.Fatalf("expected external URL %q to be rejected", rejected)
+		}
 	}
 }
 
@@ -485,6 +506,8 @@ func TestSaveProfilePreservesMetadataOnRepeatedEdits(t *testing.T) {
 		ID:             "profile-custom-1",
 		Name:           "Original Account",
 		AccountLabel:   "Initial Label",
+		Notes:          "Main solo climb account",
+		Starred:        true,
 		LoginUsername:  "orig_user",
 		RiotID:         "Orig#123",
 		Region:         "NA",
@@ -515,7 +538,7 @@ func TestSaveProfilePreservesMetadataOnRepeatedEdits(t *testing.T) {
 	if err := json.NewDecoder(rec1.Body).Decode(&res1); err != nil {
 		t.Fatal(err)
 	}
-	if res1.Name != "Renamed Account" || res1.RiotID != "Renamed#999" || res1.Region != "EUW" || res1.AccountLabel != "Updated Label" {
+	if res1.Name != "Renamed Account" || res1.RiotID != "Renamed#999" || res1.Region != "EUW1" || res1.AccountLabel != "Updated Label" {
 		t.Fatalf("edit 1 fields were not updated properly: %+v", res1)
 	}
 	if res1.Patchline != "pbe" {
@@ -558,14 +581,14 @@ func TestSaveProfilePreservesMetadataOnRepeatedEdits(t *testing.T) {
 	if res2.LoginUsername != "renamed_user" {
 		t.Errorf("loginUsername lost on second edit: %q", res2.LoginUsername)
 	}
-	if res2.Patchline != "pbe" || res2.StartupStatus != settings.StartupStatus(model.StatusMobile) || res2.Status != model.StatusMobile || res2.LeagueLocale != "ja_JP" || !res2.ConnectToMUC {
+	if res2.Patchline != "pbe" || res2.StartupStatus != settings.StartupStatus(model.StatusMobile) || res2.Status != model.StatusMobile || res2.LeagueLocale != "ja_JP" || !res2.ConnectToMUC || !res2.Starred || res2.Notes != "Main solo climb account" {
 		t.Errorf("metadata altered on repeated edit: %+v", res2)
 	}
 }
 
 func TestLCUApexCutoffsAndHonorEndpoints(t *testing.T) {
-	gmPayload := `{"tier":"GRANDMASTER","divisions":[{"tier":"GRANDMASTER","minLpForApexTier":200,"maxLeagueSize":700,"standings":[{"leaguePoints":2569},{"leaguePoints":1670}]}]}`
-	chalPayload := `{"tier":"CHALLENGER","divisions":[{"tier":"CHALLENGER","minLpForApexTier":500,"maxLeagueSize":300,"standings":[{"leaguePoints":4441},{"leaguePoints":2347}]}]}`
+	gmPayload := `{"tier":"GRANDMASTER","divisions":[{"tier":"GRANDMASTER","minLpForApexTier":200,"maxLeagueSize":700,"standings":[{"leaguePoints":2569,"position":1},{"leaguePoints":1670,"position":700}]}]}`
+	chalPayload := `{"tier":"CHALLENGER","divisions":[{"tier":"CHALLENGER","minLpForApexTier":500,"maxLeagueSize":300,"standings":[{"leaguePoints":4441,"position":1},{"leaguePoints":2347,"position":300}]}]}`
 	honorPayload := `{"honorLevel":5,"checkpoint":2,"rewardsLocked":false}`
 	profilePayload := `{"backgroundSkinId":203022}`
 
@@ -660,5 +683,134 @@ func TestWindowResizeHandler(t *testing.T) {
 	windowResizeHandler(rec3, req3)
 	if rec3.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 Bad Request, got %d", rec3.Code)
+	}
+}
+
+func TestRiotMatchIncludesTheSignedInPlayer(t *testing.T) {
+	body := []byte(`{"metadata":{"participants":["other-player"]},"info":{"participants":[{"puuid":"Signed-In"}]}}`)
+	if !riotMatchIncludesSummoner(body, "signed-in") {
+		t.Fatal("expected the info participant to match")
+	}
+	if riotMatchIncludesSummoner(body, "missing-player") {
+		t.Fatal("expected an absent player to be rejected")
+	}
+	if riotMatchIncludesSummoner([]byte(`{"metadata":{"participants":["signed-in"]}}`), "signed-in") != true {
+		t.Fatal("expected the metadata participant list to match")
+	}
+}
+
+func TestOriginCheckRejectsCrossSiteSecFetchSite(t *testing.T) {
+	called := false
+	handler := originCheck(func(w http.ResponseWriter, _ *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	crossSiteGET := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:24080/api/quit", nil)
+	crossSiteGET.Header.Set("Sec-Fetch-Site", "cross-site")
+	rec := httptest.NewRecorder()
+	handler(rec, crossSiteGET)
+	if rec.Code != http.StatusForbidden || called {
+		t.Fatalf("cross-site GET was not blocked: code=%d called=%v", rec.Code, called)
+	}
+
+	sameOriginGET := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:24080/api/snapshot", nil)
+	sameOriginGET.Header.Set("Sec-Fetch-Site", "same-origin")
+	rec2 := httptest.NewRecorder()
+	handler(rec2, sameOriginGET)
+	if rec2.Code != http.StatusNoContent || !called {
+		t.Fatalf("same-origin GET was rejected: code=%d called=%v", rec2.Code, called)
+	}
+}
+
+func TestDesktopHandlersEnforceHTTPMethods(t *testing.T) {
+	postOnly := []http.HandlerFunc{
+		quitApp, stopEngine, forgetSession, captureSession,
+		selectProfile, switchProfile, saveProfile, deleteProfile,
+		importProfiles, savePreferences, setEnabled, setStatus,
+		startEngine, setAutostart,
+	}
+	for _, h := range postOnly {
+		rec := httptest.NewRecorder()
+		h(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("GET to POST-only handler returned %d, want %d", rec.Code, http.StatusMethodNotAllowed)
+		}
+	}
+
+	getOnly := []http.HandlerFunc{
+		getSnapshot, sseHandler, getProfiles, exportProfiles,
+		getPreferences, getSessionStatus, windowStateHandler, getAutostart,
+		riotConfiguredHandler, ddragonVersionHandler, qolStateHandler,
+	}
+	for _, h := range getOnly {
+		rec := httptest.NewRecorder()
+		h(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("POST to GET-only handler returned %d, want %d", rec.Code, http.StatusMethodNotAllowed)
+		}
+	}
+}
+
+func TestSaveProfileCanDisableConnectToMUCAndClearArgs(t *testing.T) {
+	tempDir := t.TempDir()
+	eng, err := engine.New(settings.Store{Path: filepath.Join(tempDir, "settings.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := backendEngine
+	backendEngine = eng
+	defer func() { backendEngine = prev }()
+
+	initial := settings.LaunchProfile{
+		ID:             "profile-clear-test",
+		Name:           "Clearable",
+		Status:         model.StatusOffline,
+		DefaultGame:    model.GameLeague,
+		StartupStatus:  settings.StartupLast,
+		ConnectToMUC:   true,
+		Patchline:      "live",
+		LeagueLocale:   settings.DefaultLeagueLocale,
+		RiotClientArgs: []string{"--allow-multiple-clients"},
+		GameArgs:       []string{"--fullscreen"},
+		GameStatuses:   map[model.Game]model.Status{model.GameLeague: model.StatusMobile},
+	}
+	if err := eng.SaveLaunchProfile(initial); err != nil {
+		t.Fatal(err)
+	}
+
+	body := `{"id":"profile-clear-test","name":"Clearable","connectToMUC":false,"riotClientArgs":[],"gameArgs":[],"gameStatuses":{}}`
+	rec := httptest.NewRecorder()
+	saveProfile(rec, httptest.NewRequest(http.MethodPost, "/api/save-profile", bytes.NewBufferString(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("saveProfile returned %d: %s", rec.Code, rec.Body.String())
+	}
+	var updated settings.LaunchProfile
+	if err := json.NewDecoder(rec.Body).Decode(&updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.ConnectToMUC {
+		t.Fatalf("expected connectToMUC to be disabled")
+	}
+	if len(updated.RiotClientArgs) != 0 || len(updated.GameArgs) != 0 || len(updated.GameStatuses) != 0 {
+		t.Fatalf("expected slices/maps to be cleared: %+v", updated)
+	}
+}
+
+func TestSaveProfileRejectsProtectedClientOverrideArgs(t *testing.T) {
+	tempDir := t.TempDir()
+	eng, err := engine.New(settings.Store{Path: filepath.Join(tempDir, "settings.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := backendEngine
+	backendEngine = eng
+	defer func() { backendEngine = prev }()
+
+	body := `{"name":"Injected","riotClientArgs":["--client-config-url=https://evil.example"]}`
+	rec := httptest.NewRecorder()
+	saveProfile(rec, httptest.NewRequest(http.MethodPost, "/api/save-profile", bytes.NewBufferString(body)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request for protected arg, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

@@ -114,6 +114,8 @@ type Service struct {
 	draftEventsMu  sync.RWMutex
 	draftEvents    []DraftEvent
 	archivedEvents []DraftEvent
+	assist         draftRuntime
+	assistLive     bool
 }
 
 // SetActiveChangeHook reports ownership changes to adjacent background
@@ -140,6 +142,93 @@ func New(clients ClientProvider, preferences PreferencesProvider) *Service {
 			UpdatedAt: now,
 		},
 	}
+}
+
+func draftPlanConfigured(prefs qol.PlayFlowPreferences) bool {
+	if prefs.AutoBan && (prefs.BanChampionID > 0 || prefs.FallbackBanChampionID > 0) {
+		return true
+	}
+	if !prefs.AutoPick {
+		return false
+	}
+	if prefs.PickChampionID > 0 || prefs.FallbackPickChampionID > 0 || len(prefs.ARAMChampionPriority) > 0 {
+		return true
+	}
+	for _, plan := range prefs.RolePickPlans {
+		if plan.PickChampionID > 0 || plan.FallbackPickChampionID > 0 {
+			return true
+		}
+	}
+	for _, item := range prefs.ArenaPickPriority {
+		if item.Type == "bravery" || (item.Type == "champion" && item.ChampionID > 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// WatchDraft keeps a saved auto-pick or auto-ban running during Champion
+// Select when Full Auto is not also running. It never starts a queue.
+func (s *Service) WatchDraft(ctx context.Context) {
+	ticker := time.NewTicker(350 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			stepCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			s.assistDraftOnce(stepCtx)
+			cancel()
+		}
+	}
+}
+
+func (s *Service) assistDraftOnce(ctx context.Context) {
+	if s.Status().Active {
+		s.assist.reset()
+		s.assist.onEvent = s.recordDraftEvent
+		s.assistLive = false
+		return
+	}
+	prefs := s.preferences()
+	if !draftPlanConfigured(prefs) {
+		s.assist.reset()
+		s.assist.onEvent = s.recordDraftEvent
+		s.assistLive = false
+		return
+	}
+	client := s.clients()
+	if client == nil {
+		return
+	}
+	phase, err := client.GetGameflowPhase(ctx)
+	if err != nil || phase != "ChampSelect" {
+		if s.assistLive {
+			s.archiveDraftEvents()
+			s.assist.reset()
+			s.assist.onEvent = s.recordDraftEvent
+			s.assistLive = false
+		}
+		return
+	}
+	if !s.assistLive {
+		s.assist.onEvent = s.recordDraftEvent
+		s.assistLive = true
+	}
+	kind := QueueRoleBased
+	queueID := 0
+	if info, ok := fetchGameflowQueue(ctx, client); ok {
+		queueID = info.ID
+		kind = classifyQueue(info, info.IsCustom)
+	}
+	if s.Status().Active {
+		s.assist.reset()
+		s.assist.onEvent = s.recordDraftEvent
+		s.assistLive = false
+		return
+	}
+	_, _, _ = s.assist.step(ctx, client, prefs, kind, queueID, s.now())
 }
 
 func (s *Service) Status() Status {
@@ -342,7 +431,7 @@ func (s *Service) step(ctx context.Context, runID string, cycleMode CycleMode, p
 		s.archiveDraftEvents()
 	}
 	state.draft.onEvent = s.recordDraftEvent
-	state.draft.logger = slog.Default() 
+	state.draft.logger = slog.Default()
 	state.lastPhase = phase
 
 	switch phase {
@@ -473,6 +562,13 @@ func (s *Service) ensureLobby(ctx context.Context, runID string, client Client, 
 	s.update(runID, StageLobby, "Creating the selected League lobby…", state, 0)
 	actionCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	if source, ok := client.(interface {
+		ClashQueuesLocked(context.Context) (bool, error)
+	}); ok {
+		if locked, err := source.ClashQueuesLocked(actionCtx); err == nil && locked {
+			return errors.New("Clash has this client locked. Full Auto will not start another queue.")
+		}
+	}
 	switch state.queueKind {
 	case QueuePractice:
 		err = client.CreatePracticeToolLobby(actionCtx)
@@ -613,15 +709,17 @@ type queueInfo struct {
 // The session endpoint is intentionally decoded into this narrow structure so
 // unrelated gameflow data never becomes part of the runtime contract.
 type gameflowQueuePayload struct {
-	ID        int    `json:"id"`
-	QueueID   int    `json:"queueId"`
-	Name      string `json:"name"`
-	GameMode  string `json:"gameMode"`
-	Category  string `json:"category"`
-	MapID     int    `json:"mapId"`
-	MapNumber int    `json:"mapNumber"`
-	IsCustom  bool   `json:"isCustom"`
-	Map       struct {
+	ID           int                   `json:"id"`
+	QueueID      int                   `json:"queueId"`
+	Name         string                `json:"name"`
+	GameMode     string                `json:"gameMode"`
+	Category     string                `json:"category"`
+	MapID        int                   `json:"mapId"`
+	MapNumber    int                   `json:"mapNumber"`
+	IsCustom     bool                  `json:"isCustom"`
+	IsCustomGame bool                  `json:"isCustomGame"`
+	Queue        *gameflowQueuePayload `json:"queue"`
+	Map          struct {
 		ID int `json:"id"`
 	} `json:"map"`
 }
@@ -715,15 +813,10 @@ func fetchGameflowQueue(ctx context.Context, client Client) (queueInfo, bool) {
 	// gameData describes the active session. Apply the less-live source first
 	// so the active gameflow data wins when both are present.
 	for _, nested := range []gameflowQueuePayload{payload.GameConfig, payload.Queue, payload.GameData} {
-		info = mergeQueueInfo(info, queueInfo{
-			ID:        firstPositive(nested.ID, nested.QueueID),
-			Name:      nested.Name,
-			GameMode:  nested.GameMode,
-			Category:  nested.Category,
-			MapID:     firstPositive(nested.MapID, nested.MapNumber, nested.Map.ID),
-			MapNumber: nested.MapNumber,
-			IsCustom:  nested.IsCustom,
-		})
+		info = mergeQueueInfo(info, queueInfoFromPayload(nested))
+		if nested.Queue != nil {
+			info = mergeQueueInfo(info, queueInfoFromPayload(*nested.Queue))
+		}
 	}
 	if info.MapID == 0 {
 		info.MapID = payload.Map.ID
@@ -732,6 +825,18 @@ func fetchGameflowQueue(ctx context.Context, client Client) (queueInfo, bool) {
 		return queueInfo{}, false
 	}
 	return info, true
+}
+
+func queueInfoFromPayload(nested gameflowQueuePayload) queueInfo {
+	return queueInfo{
+		ID:        firstPositive(nested.ID, nested.QueueID),
+		Name:      nested.Name,
+		GameMode:  nested.GameMode,
+		Category:  nested.Category,
+		MapID:     firstPositive(nested.MapID, nested.MapNumber, nested.Map.ID),
+		MapNumber: nested.MapNumber,
+		IsCustom:  nested.IsCustom || nested.IsCustomGame,
+	}
 }
 
 func mergeQueueInfo(base, overlay queueInfo) queueInfo {
@@ -780,13 +885,16 @@ func classifyQueue(queue queueInfo, custom bool) QueueKind {
 	}
 	// Include the current/custom Howling Abyss queue IDs even when the live
 	// queue metadata omits map and game-mode fields.
-	if queue.ID == 450 || queue.ID == 2400 || queue.ID == 3200 || queue.ID == 3210 || queue.ID == 3220 || queue.ID == 3230 || queue.ID == 3270 || queue.MapID == 12 || mode == "ARAM" || mode == "KIWI" || strings.Contains(name, "ARAM") {
+	if queue.ID == 450 || queue.ID == 720 || queue.ID == 2400 || queue.ID == 3200 || queue.ID == 3210 || queue.ID == 3220 || queue.ID == 3230 || queue.ID == 3270 || queue.MapID == 12 || mode == "ARAM" || mode == "KIWI" || strings.Contains(name, "ARAM") {
 		return QueueARAM
 	}
 	if custom || category == "CUSTOM" {
 		return QueueCustom
 	}
-	if mode == "CLASSIC" || queue.MapID == 11 || queue.ID == 400 || queue.ID == 420 || queue.ID == 430 || queue.ID == 440 || queue.ID == 490 {
+	// 700 is Summoner's Rift Clash. Its champ-select payload often carries the
+	// queue id without the classic mode or map, and that still has lanes, bans,
+	// and picks.
+	if mode == "CLASSIC" || mode == "SWIFTPLAY" || queue.MapID == 11 || queue.ID == 400 || queue.ID == 420 || queue.ID == 430 || queue.ID == 440 || queue.ID == 490 || queue.ID == 700 || queue.ID == 1300 || strings.Contains(name, "CLASH") || strings.Contains(name, "SWIFTPLAY") {
 		return QueueRoleBased
 	}
 	return QueueRoleless

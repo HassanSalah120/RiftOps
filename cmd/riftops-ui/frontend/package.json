@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "@fontsource-variable/manrope": "5.3.2",
     "@tailwindcss/container-queries": "^0.1.1",
     "@tailwindcss/typography": "^0.5.20",
     "@tailwindcss/vite": "^4.3.3",
@@ -30,7 +31,7 @@
     "dev": "vite",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node --test tests/champSelectFlow.test.ts tests/liveSession.test.ts tests/clientCapabilities.test.ts tests/externalURL.test.ts tests/playFlowQueue.test.ts tests/roleQuest.test.ts tests/buildPlanner.test.ts tests/lootActions.test.ts tests/arenaBravery.test.ts tests/arenaTelemetry.test.ts tests/skinAssets.test.ts tests/leagueCatalog.test.ts tests/reviewedOperation.test.ts tests/collectionProgress.test.ts tests/accountRank.test.ts tests/presenceStatus.test.ts"
+    "test": "node --test tests"
   },
   "type": "module"
 }

@@ -1,0 +1,215 @@
+.clash-board {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px 26px 18px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background:
+    radial-gradient(420px 180px at 92% 0%, rgba(var(--accent-rgb), 0.10), transparent 70%),
+    rgba(20, 24, 37, 0.84);
+  box-shadow: 0 18px 40px rgba(4, 6, 12, 0.42);
+  color: #f2ece1;
+}
+
+.clash-board__top {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  min-width: 0;
+}
+
+.clash-board h2 {
+  margin: 0;
+  font-family: var(--ro-sans);
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: #f8fafc;
+}
+
+.clash-board__facts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 16px 28px;
+  width: 100%;
+  margin: 0;
+}
+
+.clash-board__facts div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 52px;
+}
+
+.clash-board__facts dt,
+.clash-board__roster p,
+.clash-board__scout-copy span,
+.clash-board__history span,
+.clash-board__meta {
+  font-family: var(--ro-sans);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8f9ca3;
+}
+
+.clash-board__facts dd,
+.clash-board__lanes strong,
+.clash-board__history strong,
+.clash-board__scout-copy strong {
+  margin: 0;
+  font-family: var(--ro-sans);
+  font-size: 20px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.clash-board__roster,
+.clash-board__scout,
+.clash-board__history {
+  padding-top: 16px;
+  border-top: 1px solid rgba(240, 230, 210, 0.08);
+}
+
+.clash-board__lanes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+}
+
+.clash-board__lanes article {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.clash-board__lanes small {
+  min-height: 14px;
+  font-family: var(--ro-sans);
+  font-size: 11px;
+  color: #aebbc1;
+}
+
+.clash-board__lanes .is-yours strong,
+.clash-board__lanes .is-yours small {
+  color: var(--color-primary-bright);
+}
+
+.clash-board__lanes .is-waiting small {
+  color: var(--color-primary-bright);
+}
+
+.clash-board__roster p {
+  margin: 10px 0 0;
+  letter-spacing: 0.06em;
+}
+
+.clash-board__roster p:empty {
+  display: none;
+}
+
+.clash-board__scout {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+
+.clash-board__scout-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 148px;
+}
+
+.clash-board__scout-copy small,
+.clash-board__champs small {
+  font-family: var(--ro-sans);
+  font-size: 12px;
+  color: #aebbc1;
+}
+
+.clash-board__champs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.clash-board__champs figure {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.clash-board__champs img {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: rgba(15, 19, 30, 0.9);
+}
+
+.clash-board__champs figcaption {
+  display: flex;
+  flex-direction: column;
+}
+
+.clash-board__champs strong {
+  font-family: var(--ro-sans);
+  font-size: 13px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.clash-board__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: #aebbc1;
+}
+
+.clash-board__meta .is-win {
+  color: var(--color-primary);
+}
+
+.clash-board__meta .is-loss {
+  color: #ff8b8b;
+}
+
+.clash-board__history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 28px;
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.clash-board__history li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 72px;
+}
+
+.clash-board__history strong {
+  font-size: 18px;
+}
+
+@media (max-width: 860px) {
+  .clash-board__scout {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

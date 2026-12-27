@@ -415,9 +415,10 @@ type remoteCapability struct {
 var remoteCapabilities = []remoteCapability{
 	{ID: "session_state", Routes: map[string][]string{
 		"/api/snapshot": {http.MethodGet}, "/api/events": {http.MethodGet}, "/api/remote/status": {http.MethodGet},
-		"/api/ddragon/version": {http.MethodGet}, "/api/ddragon/champions": {http.MethodGet}, "/api/ddragon/profile-icons": {http.MethodGet},
+		"/api/ddragon/version": {http.MethodGet}, "/api/ddragon/champions": {http.MethodGet}, "/api/ddragon/profile-icons": {http.MethodGet}, "/api/ddragon/profile-icon": {http.MethodGet},
 		"/api/lcu/status": {http.MethodGet}, "/api/lcu/overview": {http.MethodGet}, "/api/lcu/profile": {http.MethodGet},
 		"/api/lcu/active-game":   {http.MethodGet},
+		"/api/lcu/clash":         {http.MethodGet},
 		"/api/play-flow/runtime": {http.MethodGet},
 		"/api/lcu/friends":       {http.MethodGet}, "/api/lcu/social": {http.MethodGet}, "/api/lcu/health": {http.MethodGet}, "/api/lcu/server-status": {http.MethodGet},
 	}},
@@ -426,6 +427,7 @@ var remoteCapabilities = []remoteCapability{
 	}},
 	{ID: "match_history_read", Routes: map[string][]string{
 		"/api/lcu/match-history": {http.MethodGet}, "/api/lcu/game-detail": {http.MethodGet}, "/api/lcu/champ-select/runes/catalog": {http.MethodGet},
+		"/api/riot/match-ids": {http.MethodGet}, "/api/riot/match": {http.MethodGet},
 	}},
 	{ID: "collection_read", Routes: map[string][]string{
 		"/api/lcu/skins": {http.MethodGet}, "/api/lcu/background-champions": {http.MethodGet}, "/api/lcu/background-skins": {http.MethodGet},
@@ -462,6 +464,8 @@ var remoteCapabilities = []remoteCapability{
 		"/api/lcu/gameflow-phase": {http.MethodGet}, "/api/lcu/champ-select": {http.MethodGet},
 		"/api/lcu/champ-select/pickable": {http.MethodGet}, "/api/lcu/champ-select/bannable": {http.MethodGet}, "/api/lcu/champ-select/skins": {http.MethodGet},
 		"/api/lcu/champ-select/pick-order-swaps": {http.MethodGet}, "/api/lcu/champ-select/position-swaps": {http.MethodGet},
+		"/api/lcu/champ-select/champion-swaps": {http.MethodGet, http.MethodPost}, "/api/lcu/champ-select/ongoing-swaps": {http.MethodGet},
+		"/api/lcu/champ-select/ongoing-swap/clear": {http.MethodPost}, "/api/lcu/champ-select/mute": {http.MethodPost},
 		"/api/lcu/champ-select/action": {http.MethodPost}, "/api/lcu/champ-select/selection": {http.MethodPatch, http.MethodPost},
 		"/api/lcu/champ-select/reroll": {http.MethodPost}, "/api/lcu/champ-select/bench/swap": {http.MethodPost},
 		"/api/lcu/champ-select/pick-order-swap": {http.MethodPost}, "/api/lcu/champ-select/position-swap": {http.MethodPost}, "/api/lcu/dodge": {http.MethodPost},
@@ -567,7 +571,7 @@ func remoteSecurityHeaders(next http.Handler) http.Handler {
 		// Some existing League views use Riot's public Data Dragon catalogue
 		// directly for splash/profile/champion assets. Permit only those known
 		// read-only asset hosts; API/data mutations remain same-origin.
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: https://ddragon.leagueoflegends.com https://raw.communitydragon.org; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://ddragon.leagueoflegends.com")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: https://ddragon.leagueoflegends.com https://raw.communitydragon.org; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://ddragon.leagueoflegends.com")
 		next.ServeHTTP(w, r)
 	})
 }

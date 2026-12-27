@@ -1,6 +1,6 @@
 import { Bell, CheckCircle2, AlertCircle, Shield, Trash2, X } from 'lucide-react';
 import type { Notification } from '../types';
-import { useDialogFocus } from './useDialogFocus';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 
 export type NotificationEntry = Notification & { id: number; createdAt: string; read: boolean };
 
@@ -27,7 +27,7 @@ export default function NotificationCenter({
         <div className="notification-center__header">
           <div><span className="notification-center__eyebrow">ACTIVITY LOG</span><h2><Bell /> Notifications</h2></div>
           <div className="notification-center__tools">
-            <button type="button" onClick={onClear} title="Clear notifications" aria-label="Clear notifications"><Trash2 /></button>
+            <button type="button" disabled={entries.length === 0} onClick={onClear} title="Clear notifications" aria-label="Clear notifications"><Trash2 /></button>
             <button type="button" onClick={onClose} title="Close notifications" aria-label="Close notifications"><X /></button>
           </div>
         </div>
@@ -39,7 +39,8 @@ export default function NotificationCenter({
                 {entry.type === 'success' ? <CheckCircle2 /> : entry.type === 'error' ? <AlertCircle /> : <Shield />}
               </span>
               <span className="notification-center__copy"><strong>{entry.title}</strong><span>{entry.message}</span><small>{entry.createdAt}</small></span>
-              {!entry.read && <span className="notification-center__dot" />}
+              {!entry.read && <span className="notification-center__dot" aria-hidden="true" />}
+              {!entry.read && <span className="sr-only">Unread notification</span>}
             </button>
           ))}
         </div>

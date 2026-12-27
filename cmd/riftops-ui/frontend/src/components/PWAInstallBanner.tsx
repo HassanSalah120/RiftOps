@@ -1,6 +1,6 @@
 import { Download, Share2, Smartphone, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { isIOS, isStandalone, subscribeInstallPrompt, triggerInstall, type BeforeInstallPromptEvent } from '../pwa';
+import { isIOS, isStandalone, subscribeInstallPrompt, triggerInstall, type BeforeInstallPromptEvent } from '../lib/pwa';
 
 export default function PWAInstallBanner() {
   const [standalone, setStandalone] = useState(true);
@@ -45,7 +45,7 @@ export default function PWAInstallBanner() {
   };
 
   return (
-    <div className="relative z-40 flex items-center justify-between gap-3 p-3.5 my-2.5 rounded-xl border border-primary/35 bg-gradient-to-br from-[#091428]/95 to-[#040c16]/98 shadow-xl backdrop-blur-md max-[520px]:flex-wrap" role="complementary" aria-label="Install mobile companion app">
+    <div className="relative z-40 flex items-center justify-between gap-3 p-3.5 my-2.5 rounded-xl border border-primary/35 bg-[#121622]/92 shadow-xl backdrop-blur-md max-[520px]:flex-wrap" role="complementary" aria-label="Install mobile companion app">
       <div className="flex items-center gap-3 min-w-0 flex-1">
         <div className="shrink-0 w-9 h-9 rounded-lg bg-primary/10 border border-primary/25 flex items-center justify-center">
           <Smartphone className="w-5 h-5 text-primary" />

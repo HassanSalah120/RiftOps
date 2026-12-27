@@ -1,15 +1,13 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, type SyntheticEvent } from 'react';
 import { fetchLCUSkins, fetchLCULoot, fetchLCUProfile } from '../api';
-import { clearLeagueCatalogCache, loadChampionCatalog, loadSkinCatalog } from '../leagueCatalog';
+import { clearLeagueCatalogCache, loadChampionCatalog, loadSkinCatalog, type CatalogSkin } from '../lib/leagueCatalog';
 import {
   Sparkles,
-  Loader2,
   RefreshCw,
   Search,
   Shield,
   Heart,
   X,
-  ChevronDown,
   Gem,
   LayoutGrid,
   List,
@@ -19,12 +17,16 @@ import {
   Check,
   SlidersHorizontal,
   RotateCcw,
+  WifiOff,
 } from 'lucide-react';
+import GlassSelect from './GlassSelect';
 import PageHeader from './PageHeader';
 import ChampionCollectionPortrait from './ChampionCollectionPortrait';
-import { buildChampionTotals, completeSkinInventory, skinShardIds, uniqueCollectionSkins } from '../collectionProgress';
-import './collection.css';
-import { useDialogFocus } from './useDialogFocus';
+import { DisabledHint, OfflineStandby, RefreshIndicator, SkeletonCard, StatePanel } from './StatePrimitives';
+import { useLCUConnection } from '../context/lcuConnectionContext';
+import { buildChampionTotals, completeSkinInventory, skinShardIds, uniqueCollectionSkins, type CollectionSkin } from '../lib/collectionProgress';
+import '../styles/collection.css';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import {
   type SkinView,
   getSkinArtSources,
@@ -32,7 +34,24 @@ import {
   getCachedWorkingIndex,
   setCachedWorkingIndex,
   clearWorkingSourceCache,
-} from '../skinAssets';
+} from '../lib/skinAssets';
+import { errorMessage } from '../lib/errors';
+
+type RawSkinRecord = { id: number; championId: number; [key: string]: unknown };
+
+interface ShowcaseSkin extends CollectionSkin {
+  assetChampionId: number;
+  championAlias: string;
+  skinNum: number;
+  name: string;
+  rarity: string;
+  description: string;
+  chromaCount: number;
+  isLegacy: boolean;
+  stillObtainable: unknown;
+  disabled: boolean;
+  isClassic: boolean;
+}
 
 const TIER_MAP: Record<string, { label: string; color: string; rank: number }> = {
   transcendent: { label: 'Transcendent', color: '#45d8c1', rank: 8 },
@@ -67,7 +86,7 @@ function readPreference<T>(key: string, fallback: T): T {
 // versions return champions with a nested `skins` array. Normalize both here
 // so ownership is read from the actual skin object rather than silently
 // dropping every nested record.
-function numberField(...values: any[]): number | null {
+function numberField(...values: unknown[]): number | null {
   for (const value of values) {
     if (value === null || value === undefined || value === '') continue;
     const parsed = Number(value);
@@ -76,24 +95,26 @@ function numberField(...values: any[]): number | null {
   return null;
 }
 
-function booleanField(value: any): boolean {
+function booleanField(value: unknown): boolean {
   return value === true || value === 1 || value === '1' || String(value).toLowerCase() === 'true';
 }
 
-function flattenSkinRecords(value: any, championHint: number | null = null, nestedSkin = false): any[] {
+function flattenSkinRecords(value: unknown, championHint: number | null = null, nestedSkin = false): RawSkinRecord[] {
   if (Array.isArray(value)) {
     return value.flatMap((item) => flattenSkinRecords(item, championHint, nestedSkin));
   }
   if (!value || typeof value !== 'object') return [];
+  const obj = value as Record<string, unknown>;
+  const nestedChampion = obj.champion && typeof obj.champion === 'object' ? (obj.champion as Record<string, unknown>) : undefined;
 
-  const explicitSkinId = numberField(value.skinId, value.championSkinId, value.skinID, value.championSkinID);
-  const ownId = numberField(value.id);
+  const explicitSkinId = numberField(obj.skinId, obj.championSkinId, obj.skinID, obj.championSkinID);
+  const ownId = numberField(obj.id);
   const ownChampionId = numberField(
-    value.championId,
-    value.championID,
-    value.assetChampionId,
-    value.champion?.id,
-    value.champion?.championId,
+    obj.championId,
+    obj.championID,
+    obj.assetChampionId,
+    nestedChampion?.id,
+    nestedChampion?.championId,
   );
   const championId = ownChampionId ?? championHint;
   const id = explicitSkinId ?? ownId;
@@ -101,24 +122,24 @@ function flattenSkinRecords(value: any, championHint: number | null = null, nest
     nestedSkin ||
     explicitSkinId !== null ||
     ownChampionId !== null ||
-    value.isBase !== undefined ||
-    value.ownership !== undefined
+    obj.isBase !== undefined ||
+    obj.ownership !== undefined
   );
 
-  const records: any[] = [];
+  const records: RawSkinRecord[] = [];
   if (hasSkinIdentity) {
-    records.push({ ...value, id, championId });
+    records.push({ ...obj, id, championId });
   }
 
   const nestedKeys = ['skins', 'championSkins', 'skinList', 'items', 'data', 'champions'];
   const nestedKeySet = new Set(nestedKeys);
   let nestedRecords = 0;
   for (const key of nestedKeys) {
-    const child = value[key];
+    const child = obj[key];
     if (!child || typeof child !== 'object') continue;
     const childRecords = flattenSkinRecords(
       child,
-      numberField(value.championId, value.id) ?? championHint,
+      numberField(obj.championId, obj.id) ?? championHint,
       key === 'skins' || key === 'championSkins' || nestedSkin,
     );
     nestedRecords += childRecords.length;
@@ -130,7 +151,7 @@ function flattenSkinRecords(value: any, championHint: number | null = null, nest
   // this object was not already recognized as a record, avoiding ownership and
   // rental metadata being mistaken for skins.
   if (!hasSkinIdentity && nestedRecords === 0) {
-    for (const [key, child] of Object.entries(value)) {
+    for (const [key, child] of Object.entries(obj)) {
       if (nestedKeySet.has(key) || !child || typeof child !== 'object') continue;
       const keyedChampion = numberField(key) ?? championHint;
       records.push(...flattenSkinRecords(child, keyedChampion, true));
@@ -140,21 +161,21 @@ function flattenSkinRecords(value: any, championHint: number | null = null, nest
   return records;
 }
 
-function skinOwnership(raw: any) {
-  const ownership = raw?.ownership;
-  const ownershipObject = ownership && typeof ownership === 'object' ? ownership : {};
+function skinOwnership(raw: Record<string, unknown>) {
+  const ownership = raw.ownership;
+  const ownershipObject = (ownership && typeof ownership === 'object' ? ownership : {}) as Record<string, unknown>;
   const rental = ownershipObject.rental;
-  const rentalObject = rental && typeof rental === 'object' ? rental : {};
+  const rentalObject = (rental && typeof rental === 'object' ? rental : {}) as Record<string, unknown>;
   const rentalEnd = Number(rentalObject.endDate) || Date.parse(String(rentalObject.endDate || ''));
   const status = String(
-    raw?.ownershipType ?? raw?.status ?? ownershipObject.ownershipType ?? ownershipObject.status ?? ownership ?? '',
+    raw.ownershipType ?? raw.status ?? ownershipObject.ownershipType ?? ownershipObject.status ?? ownership ?? '',
   ).toUpperCase();
-  const isRental = booleanField(raw?.rental) || booleanField(raw?.isRental) ||
-    booleanField(raw?.isRented) || booleanField(ownershipObject.rental) ||
+  const isRental = booleanField(raw.rental) || booleanField(raw.isRental) ||
+    booleanField(raw.isRented) || booleanField(ownershipObject.rental) ||
     booleanField(rentalObject.rented) || booleanField(rentalObject.isRental) ||
     (rentalEnd > Date.now()) || status === 'RENTED' || status === 'RENTAL';
   const isOwned = !isRental && (
-    booleanField(raw?.owned) || booleanField(raw?.isOwned) ||
+    booleanField(raw.owned) || booleanField(raw.isOwned) ||
     booleanField(ownershipObject.owned) || booleanField(ownershipObject.isOwned) ||
     status === 'OWNED' || status === 'SKIN_OWNED'
   );
@@ -168,15 +189,15 @@ function skinCacheKeys(puuid: string) {
   return { data: `${SKIN_CACHE_PREFIX}${suffix}`, updated: `${SKIN_CACHE_PREFIX}${suffix}:updated`, shardsAvailable: `${SKIN_CACHE_PREFIX}${suffix}:shards-available` };
 }
 
-function skinKey(skin: any) {
+function skinKey(skin: Pick<ShowcaseSkin, 'id'>) {
   return String(skin.id);
 }
 
-function legacySkinKey(skin: any) {
+function legacySkinKey(skin: Pick<ShowcaseSkin, 'championId' | 'skinNum'>) {
   return `${skin.championId}_${skin.skinNum}`;
 }
 
-function isSkinFavorite(favs: Set<string>, skin: any) {
+function isSkinFavorite(favs: Set<string>, skin: Pick<ShowcaseSkin, 'id' | 'championId' | 'skinNum'>) {
   return favs.has(skinKey(skin)) || favs.has(legacySkinKey(skin));
 }
 
@@ -185,14 +206,15 @@ function SkinCardArt({
   viewMode,
   alt,
 }: {
-  skin: any;
+  skin: ShowcaseSkin;
   viewMode: SkinView;
   alt: string;
 }) {
   const [stage, setStage] = useState(() => getCachedWorkingIndex(viewMode, skin.id));
 
   const sources = useMemo(() => {
-    return getSkinArtSources(skin, viewMode);
+    const raw = getSkinArtSources(skin, viewMode);
+    return [...raw.filter((url) => url.startsWith('https://')), ...raw.filter((url) => !url.startsWith('https://'))];
   }, [skin, viewMode]);
 
   if (stage >= sources.length) {
@@ -219,9 +241,15 @@ function SkinCardArt({
 }
 
 export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnly?: boolean }) {
+  const { connected } = useLCUConnection();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [allSkins, setAllSkins] = useState<any[]>([]);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+  }, []);
+  const [allSkins, setAllSkins] = useState<ShowcaseSkin[]>([]);
   const [search, setSearch] = useState(() => readPreference('riftops-skin-search', ''));
   const [tierFilter, setTierFilter] = useState<string>(() => readPreference('riftops-skin-tier', 'all'));
   const [championSort, setChampionSort] = useState<ChampionSort>(() => readPreference('riftops-collection-champion-sort', 'name'));
@@ -236,7 +264,7 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
   const [viewMode, setViewMode] = useState<SkinView>(() => readPreference('riftops-skin-view', 'grid'));
   const [density, setDensity] = useState<SkinDensity>(() => readPreference('riftops-skin-density', 'comfortable'));
   const [skinSort, setSkinSort] = useState<SkinSort>(() => readPreference('riftops-skin-item-sort', 'rarity'));
-  const [previewSkin, setPreviewSkin] = useState<any | null>(null);
+  const [previewSkin, setPreviewSkin] = useState<ShowcaseSkin | null>(null);
   const [copyStatus, setCopyStatus] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [ownedDelta, setOwnedDelta] = useState<number | null>(null);
@@ -275,7 +303,7 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
     localStorage.setItem('riftops-skin-item-sort', JSON.stringify(skinSort));
   }, [search, tierFilter, championSort, skinCategory, shardsOnly, favsOnly, statusFilter, smartFilter, viewMode, density, skinSort]);
 
-  const toggleFav = (skinOrId: any) => {
+  const toggleFav = (skinOrId: string | ShowcaseSkin) => {
     setFavs((prev) => {
       const next = new Set(prev);
       const primaryId = typeof skinOrId === 'string' ? skinOrId : skinKey(skinOrId);
@@ -287,7 +315,7 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
     });
   };
 
-  const toggleWishlist = (skin: any) => {
+  const toggleWishlist = (skin: ShowcaseSkin) => {
     const id = skinKey(skin);
     setWishlist((prev) => {
       const next = new Set(prev);
@@ -298,20 +326,20 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
     });
   };
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (force = false) => {
     clearWorkingSourceCache();
-    let cached: any[] = [];
+    let cached: ShowcaseSkin[] = [];
     let cacheKeys: ReturnType<typeof skinCacheKeys> | null = null;
-    setLoading(true);
+    if (force || !warmedFromCacheRef.current) setLoading(true);
     setError(null);
     try {
       // Cache by PUUID so a signed-out/switching account can never display
       // another account's ownership state while the LCU is reconnecting.
-      const profile = await fetchLCUProfile().catch(() => null);
+      const profile = await fetchLCUProfile(force).catch(() => null);
       const puuid = String(profile?.summoner?.puuid || '').trim();
       if (puuid) {
         cacheKeys = skinCacheKeys(puuid);
-        cached = readPreference<any[]>(cacheKeys.data, []);
+        cached = readPreference<ShowcaseSkin[]>(cacheKeys.data, []);
         if (!warmedFromCacheRef.current && cached.length > 0) {
           warmedFromCacheRef.current = true;
           setAllSkins(cached);
@@ -319,11 +347,17 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
           setShardsAvailable(readPreference(cacheKeys.shardsAvailable, false));
           const cachedAt = readPreference<string | null>(cacheKeys.updated, null);
           setLastUpdated(cachedAt ? new Date(cachedAt) : null);
+          setLoading(false);
         }
       }
+      if (!connected) {
+        setError(null);
+        setLoading(false);
+        return;
+      }
       const [ownedRaw, lootResult, skinCatalog, championCatalog] = await Promise.all([
-        fetchLCUSkins(),
-        remoteReadOnly ? Promise.resolve({ data: [], available: false }) : fetchLCULoot().then((data) => ({ data, available: Array.isArray(data) })).catch(() => ({ data: [], available: false })),
+        fetchLCUSkins(force),
+        remoteReadOnly ? Promise.resolve({ data: [], available: false }) : fetchLCULoot(force).then((data) => ({ data, available: Array.isArray(data) })).catch(() => ({ data: [], available: false })),
         loadSkinCatalog(),
         loadChampionCatalog(),
       ]);
@@ -331,7 +365,7 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
       setShardsAvailable(lootResult.available);
       const shardSkinIds = skinShardIds(lootResult.data);
 
-      const skinDbMap = new Map<number, any>(Object.values(skinCatalog).map((skin) => [skin.id, skin]));
+      const skinDbMap = new Map<number, CatalogSkin>(Object.values(skinCatalog).map((skin) => [skin.id, skin]));
       if (skinDbMap.size === 0) {
         clearLeagueCatalogCache();
         throw new Error('Skin catalogue unavailable. Refresh to load complete champion collections.');
@@ -352,9 +386,10 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
         throw new Error('League returned no skin records. Open League and refresh the collection.');
       }
 
-      const parsedSkins: any[] = [];
+      const parsedSkins: ShowcaseSkin[] = [];
 
-      completeSkinInventory(ownedArr, Object.values(skinCatalog)).forEach((s: any) => {
+      completeSkinInventory(ownedArr, Object.values(skinCatalog)).forEach((rawSkin) => {
+        const s = rawSkin as Record<string, unknown>;
         const sourceChampionId = numberField(s.championId, s.assetChampionId);
         const skinId = numberField(s.id, s.skinId, s.championSkinId);
         if (sourceChampionId === null || skinId === null) return;
@@ -363,13 +398,13 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
 
         const { isOwned, isRental } = skinOwnership(s);
         const hasShard = !isOwned && shardSkinIds.has(skinId);
-        const dbEntry = skinDbMap.get(skinId) || {};
-        const skinName = s.name || dbEntry.name || `Skin #${skinNum}`;
-        const isClassic = /^classic(?:\s|$)/i.test(String(skinName)) || (sourceChampionId >= 60000 && skinId >= 60000000);
+        const dbEntry: Partial<CatalogSkin> & { alias?: string; blurb?: string } = skinDbMap.get(skinId) || {};
+        const skinName = String(s.name || dbEntry.name || `Skin #${skinNum}`);
+        const isClassic = /^classic(?:\s|$)/i.test(skinName) || (sourceChampionId >= 60000 && skinId >= 60000000);
         const cId = isClassic && sourceChampionId >= 60000 ? sourceChampionId - 60000 : sourceChampionId;
         const cName = champNames.get(cId) || dbEntry.championName || `Champion ${cId}`;
         const championAlias = resolveChampionAlias(cName, cId, champAliases.get(cId) || dbEntry.alias || dbEntry.championAlias);
-        const rawRarity = (dbEntry.rarity || s.rarity || '').replace(/^k/i, '').toLowerCase();
+        const rawRarity = String(dbEntry.rarity || s.rarity || '').replace(/^k/i, '').toLowerCase();
         const isLegacy = !!(dbEntry.isLegacy ?? s.isLegacy);
         const stillObtainable = dbEntry.stillObtainable ?? s.stillObtainable;
         const unavailable = !!(s.disabled || dbEntry.disabled || isLegacy || stillObtainable === false);
@@ -379,7 +414,7 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
           ? s.chromas.length
           : Number(dbEntry.chromaCount ?? s.chromaCount ?? 0);
 
-        const skinObj = {
+        const skinObj: ShowcaseSkin = {
           id: skinId,
           championId: cId,
           assetChampionId: sourceChampionId,
@@ -391,7 +426,7 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
           shard: hasShard,
           rental: isRental,
           rarity: rawRarity || 'standard',
-          description: dbEntry.description || dbEntry.blurb || s.description || '',
+          description: String(dbEntry.description || dbEntry.blurb || s.description || ''),
           chromaCount: Number.isFinite(chromaCount) ? chromaCount : 0,
           isLegacy,
           stillObtainable,
@@ -422,7 +457,7 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
       } catch {
         // A full localStorage quota should not make the LCU refresh fail.
       }
-    } catch (err: any) {
+    } catch (err) {
       if (cached.length > 0) {
         setAllSkins(cached);
         setUsingCachedCatalog(true);
@@ -431,12 +466,12 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
         setLastUpdated(cachedAt ? new Date(cachedAt) : null);
         setError(null);
       } else {
-        setError(err.message || 'Failed to load skin collection — launch League first.');
+        setError(errorMessage(err, 'Failed to load skin collection — launch League first.'));
       }
     } finally {
       setLoading(false);
     }
-  }, [remoteReadOnly]);
+  }, [connected, remoteReadOnly]);
 
   useEffect(() => {
     void loadData();
@@ -488,7 +523,7 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
 
   const visibleSkins = useMemo(() => {
     const query = search.trim().toLowerCase();
-    const rarityRank = (skin: any) => (TIER_MAP[skin.rarity] || TIER_MAP.standard).rank;
+    const rarityRank = (skin: ShowcaseSkin) => (TIER_MAP[skin.rarity] || TIER_MAP.standard).rank;
 
     return categorySkins.filter((skin) => {
       const champ = champById.get(skin.championId);
@@ -528,7 +563,7 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
 
   // Start alphabetically; optional progress sorts keep stable name tie-breaks.
   const sortedChamps = [...filteredChamps].sort((a, b) => {
-    const completion = (champ: any) => champ.total > 0 ? champ.owned / champ.total : 0;
+    const completion = (champ: typeof a) => champ.total > 0 ? champ.owned / champ.total : 0;
     if (championSort === 'least-owned') {
       return a.owned - b.owned || completion(a) - completion(b) || b.total - a.total || a.name.localeCompare(b.name);
     }
@@ -557,19 +592,19 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
     requestAnimationFrame(() => document.getElementById(`collection-champion-${id}`)?.focus());
   };
   const visibleSkinsByChampion = useMemo(() => {
-    const rarityRank = (skin: any) => (TIER_MAP[skin.rarity] || TIER_MAP.standard).rank;
+    const rarityRank = (skin: ShowcaseSkin) => (TIER_MAP[skin.rarity] || TIER_MAP.standard).rank;
     const sorted = [...visibleSkins].sort((a, b) => {
       if (skinSort === 'rarity') return rarityRank(b) - rarityRank(a) || a.name.localeCompare(b.name);
       return a.name.localeCompare(b.name);
     });
-    const groups = new Map<number, any[]>();
+    const groups = new Map<number, ShowcaseSkin[]>();
     sorted.forEach((skin) => groups.set(skin.championId, [...(groups.get(skin.championId) || []), skin]));
     return groups;
   }, [skinSort, visibleSkins]);
   const tierOptions = Object.entries(TIER_MAP).filter(([tier]) => categorySkins.some((skin) => skin.rarity === tier));
 
 
-  const renderSkinCard = (skin: any) => {
+  const renderSkinCard = (skin: ShowcaseSkin) => {
     const isFav = isSkinFavorite(favs, skin);
     const isWishlisted = wishlist.has(skinKey(skin));
     const tier = TIER_MAP[skin.rarity] || TIER_MAP.standard;
@@ -608,7 +643,7 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
                 aria-label={isWishlisted ? `Remove ${skin.name} from wishlist` : `Add ${skin.name} to wishlist`}
                 title={isWishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
               >
-                <Bookmark className={isWishlisted ? 'fill-current text-amber-300' : ''} />
+                <Bookmark className={isWishlisted ? 'fill-current text-cyan-300' : ''} />
               </button>
               <button
                 type="button"
@@ -635,24 +670,73 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
 
   const completeChampions = categoryChamps.filter((champ) => champ.total > 0 && champ.owned === champ.total).length;
   return (
-    <div className="page-content page-content--skins collection-page">
+    <div className="page-content page-content--skins collection-page" aria-busy={loading}>
       <PageHeader icon={Sparkles} eyebrow="COLLECTION" title="Collection" description="Your champions. Your skins. Your collection."
-        meta={loading ? <span className="page-header__badge">Loading collection</span> : error ? <span className="page-header__badge">Collection unavailable</span> : <span className="collection-totals"><b>{categoryChamps.length}</b> champions <span>·</span> <b>{totalOwned}</b> skins <span>·</span> <b>{completeChampions}</b> complete</span>}
-        actions={<>{lastUpdated && <span className="page-header__updated"><Clock3 /> {lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}<button type="button" onClick={() => void loadData()} disabled={loading} className="page-header__icon-action" aria-label="Refresh skin collection"><RefreshCw className={loading ? 'animate-spin' : ''} /></button></>}
+        meta={loading && allSkins.length === 0 ? <span className="page-header__badge">Loading collection</span> : !connected && allSkins.length === 0 ? <span className="page-header__badge">League offline</span> : error && allSkins.length === 0 ? <span className="page-header__badge">Collection unavailable</span> : <span className="collection-totals"><b>{categoryChamps.length}</b> champions <span>·</span> <b>{totalOwned}</b> skins <span>·</span> <b>{completeChampions}</b> complete</span>}
+        actions={<>{lastUpdated && <span className="page-header__updated"><Clock3 /> {lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}<button type="button" onClick={() => void loadData(true)} disabled={loading} aria-busy={loading} className="page-header__icon-action" aria-label="Refresh skin collection"><RefreshCw className={loading ? 'animate-spin' : ''} /></button></>}
       />
+      {allSkins.length > 0 && loading && (
+        <RefreshIndicator refreshing label="Refreshing collection & shard inventory…" />
+      )}
       {usingCachedCatalog && <p className="collection-notice" role="status">Showing this account's saved collection. Refresh when League reconnects.</p>}
       {ownedDelta !== null && ownedDelta !== 0 && <p className="collection-notice" role="status">{ownedDelta > 0 ? '+' : ''}{ownedDelta} owned skins since the previous refresh.</p>}
-      {!loading && !error && <>
+      {allSkins.length > 0 && !error && <>
         <div className="collection-toolbar">
           <label className="collection-search"><Search aria-hidden="true" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search champions or skins…" aria-label="Search champions or skins" />{search && <button type="button" onClick={() => setSearch('')} aria-label="Clear collection search"><X /></button>}</label>
           <div className="collection-tabs" role="group" aria-label="Champion collection filter">
             {(['all', 'owned', 'incomplete', 'complete'] as ChampionFilter[]).map((filter) => <button type="button" key={filter} onClick={() => setChampionFilter(filter)} aria-pressed={championFilter === filter}>{filter[0].toUpperCase() + filter.slice(1)}</button>)}
           </div>
-          <label className="collection-sort"><span className="sr-only">Sort champions</span><select value={championSort} onChange={(event) => setChampionSort(event.target.value as ChampionSort)}><option value="name">Name A–Z</option><option value="completion">Most complete</option><option value="least-owned">Least owned</option><option value="owned">Most owned</option><option value="total">Most skins</option></select><ChevronDown aria-hidden="true" /></label>
+          <GlassSelect
+            value={championSort}
+            onChange={(val) => setChampionSort(val as ChampionSort)}
+            ariaLabel="Sort champions"
+            searchable={false}
+            minMenuWidth={185}
+            className="w-[148px]"
+            options={[
+              { value: 'name', label: 'Name A–Z', icon: <Sparkles className="w-3.5 h-3.5 text-cyan-300" /> },
+              { value: 'completion', label: 'Most complete', icon: <Check className="w-3.5 h-3.5 text-emerald-400" /> },
+              { value: 'least-owned', label: 'Least owned', icon: <Clock3 className="w-3.5 h-3.5 text-[#9ba6b8]" /> },
+              { value: 'owned', label: 'Most owned', icon: <Shield className="w-3.5 h-3.5 text-cyan-300" /> },
+              { value: 'total', label: 'Most skins', icon: <Gem className="w-3.5 h-3.5 text-cyan-200" /> },
+            ]}
+          />
         </div>
         <details className="collection-advanced"><summary><SlidersHorizontal aria-hidden="true" /> More filters{activeFilterCount > 0 && <span>{activeFilterCount} active</span>}</summary><div className="collection-advanced__body">
-          <div className="skin-vault-filter-group"><span>Skin card size</span><label className="skin-vault-filter-group__select"><select aria-label="Skin card size" value={density} onChange={(event) => setDensity(event.target.value as SkinDensity)}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select><ChevronDown aria-hidden="true" /></label></div>
-          <div className="skin-vault-filter-group"><span>Skin status</span><label className="skin-vault-filter-group__select"><select aria-label="Skin status" value={statusFilter} onChange={(event) => chooseStatus(event.target.value as SkinStatusFilter)}><option value="all">All skins</option><option value="owned">Owned skins</option><option value="missing">Missing without shards</option><option value="zero-owned">Champions with no owned skins</option><option value="available">Available in store</option><option value="shard">Shard available</option><option value="rental">Temporary rentals</option><option value="wishlist">Wishlisted</option><option value="unavailable">Legacy / unavailable</option></select><ChevronDown aria-hidden="true" /></label></div>
+          <div className="skin-vault-filter-group">
+            <span>Skin card size</span>
+            <GlassSelect
+              ariaLabel="Skin card size"
+              value={density}
+              onChange={(val) => setDensity(val as SkinDensity)}
+              searchable={false}
+              options={[
+                { value: 'comfortable', label: 'Comfortable', icon: <LayoutGrid className="w-3.5 h-3.5 text-cyan-300" /> },
+                { value: 'compact', label: 'Compact', icon: <List className="w-3.5 h-3.5 text-[#9ba6b8]" /> },
+              ]}
+            />
+          </div>
+          <div className="skin-vault-filter-group">
+            <span>Skin status</span>
+            <GlassSelect
+              ariaLabel="Skin status"
+              value={statusFilter}
+              onChange={(val) => chooseStatus(val as SkinStatusFilter)}
+              searchable={false}
+              minMenuWidth={240}
+              options={[
+                { value: 'all', label: 'All skins' },
+                { value: 'owned', label: 'Owned skins', icon: <Check className="w-3.5 h-3.5 text-emerald-400" /> },
+                { value: 'missing', label: 'Missing without shards' },
+                { value: 'zero-owned', label: 'Champions with no owned skins' },
+                { value: 'available', label: 'Available in store' },
+                { value: 'shard', label: 'Shard available', icon: <Gem className="w-3.5 h-3.5 text-emerald-400" /> },
+                { value: 'rental', label: 'Temporary rentals' },
+                { value: 'wishlist', label: 'Wishlisted', icon: <Bookmark className="w-3.5 h-3.5 text-cyan-300" /> },
+                { value: 'unavailable', label: 'Legacy / unavailable' },
+              ]}
+            />
+          </div>
 
           <div className="skin-vault-filter-group">
             <span>Collection</span>
@@ -681,36 +765,70 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
 
           <div className="skin-vault-filter-group">
             <span>Focus</span>
-            <label className="skin-vault-filter-group__select">
-              <select aria-label="Collection focus" value={smartFilter} onChange={(event) => setSmartFilter(event.target.value as SmartFilter)}>
-                <option value="all">Every collection</option>
-                <option value="zero-skins">No skins owned (0 skins)</option>
-                <option value="near-complete">Near complete (75%+)</option>
-                <option value="missing-one">Missing one skin</option>
-                <option value="rarest">Rare skins (Legendary+)</option>
-                <option value="shard-candidates">Shard candidates</option>
-              </select>
-              <ChevronDown />
-            </label>
+            <GlassSelect
+              ariaLabel="Collection focus"
+              value={smartFilter}
+              onChange={(val) => setSmartFilter(val as SmartFilter)}
+              searchable={false}
+              minMenuWidth={220}
+              options={[
+                { value: 'all', label: 'Every collection' },
+                { value: 'zero-skins', label: 'No skins owned (0 skins)' },
+                { value: 'near-complete', label: 'Near complete (75%+)' },
+                { value: 'missing-one', label: 'Missing one skin' },
+                { value: 'rarest', label: 'Rare skins (Legendary+)', icon: <Gem className="w-3.5 h-3.5 text-cyan-300" /> },
+                { value: 'shard-candidates', label: 'Shard candidates', icon: <Sparkles className="w-3.5 h-3.5 text-emerald-400" /> },
+              ]}
+            />
           </div>
 
           <div className="skin-vault-filter-group">
             <span>Tier</span>
-            <label className="skin-vault-filter-group__select">
-              <select aria-label="Skin tier" value={tierFilter} onChange={(event) => setTierFilter(event.target.value)}>
-                <option value="all">Every tier ({totalOwned}/{categorySkins.length})</option>
-                {tierOptions.map(([tier, info]) => {
+            <GlassSelect
+              ariaLabel="Skin tier"
+              menuTitle="Skin rarity breakdown"
+              active={tierFilter !== 'all'}
+              layout="grid"
+              columns={2}
+              value={tierFilter}
+              onChange={setTierFilter}
+              searchable={false}
+              minMenuWidth={330}
+              options={[
+                {
+                  value: 'all',
+                  label: 'Every tier',
+                  description: `${totalOwned} owned across all rarities`,
+                  badge: `${totalOwned}/${categorySkins.length}`,
+                  accentColor: '#22d3ee',
+                  meter: categorySkins.length > 0 ? totalOwned / categorySkins.length : 0,
+                  spanFull: true,
+                  icon: <Gem className="w-3.5 h-3.5 text-cyan-300" />,
+                },
+                ...tierOptions.map(([tier, info]) => {
                   const skins = categorySkins.filter((skin) => skin.rarity === tier);
                   const owned = skins.filter((skin) => skin.owned).length;
-                  return (
-                    <option key={tier} value={tier}>
-                      {info.label} ({owned}/{skins.length})
-                    </option>
-                  );
-                })}
-              </select>
-              <ChevronDown />
-            </label>
+                  const rarityAccent =
+                    tier === 'kMythic' || tier === 'kTranscendent'
+                      ? '#c084fc'
+                      : tier === 'kUltimate'
+                        ? '#67e8f9'
+                        : tier === 'kLegendary'
+                          ? '#f43f5e'
+                          : tier === 'kEpic'
+                            ? '#38bdf8'
+                            : '#94a3b8';
+                  return {
+                    value: tier,
+                    label: info.label,
+                    badge: `${owned}/${skins.length}`,
+                    accentColor: rarityAccent,
+                    meter: skins.length > 0 ? owned / skins.length : 0,
+                    icon: <Gem className="w-3.5 h-3.5" style={{ color: rarityAccent }} />,
+                  };
+                }),
+              ]}
+            />
           </div>
 
           <div className="skin-vault-filter-group">
@@ -722,6 +840,7 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
                 onClick={() => toggleStatus('shard')}
                 aria-pressed={statusFilter === 'shard' || shardsOnly}
                 disabled={!shardsAvailable}
+                title={!shardsAvailable ? (remoteReadOnly ? 'Shard inventory is desktop-only' : 'Refresh when League Client is ready to load shards') : undefined}
               >
                 <Gem className="w-3 h-3 text-emerald-400" />
                 <span>Shards</span>
@@ -741,7 +860,7 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
                 className={`skin-vault-filter-chip ${statusFilter === 'wishlist' ? 'is-selected' : ''}`}
                 onClick={() => toggleStatus('wishlist')}
               >
-                <Bookmark className={`w-3 h-3 ${statusFilter === 'wishlist' ? 'fill-current text-amber-300' : 'text-amber-300'}`} />
+                <Bookmark className={`w-3 h-3 ${statusFilter === 'wishlist' ? 'fill-current text-cyan-300' : 'text-cyan-300'}`} />
                 <span>Wishlist</span>
                 <small>{wishlist.size}</small>
               </button>
@@ -759,19 +878,74 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
 
         </div></details>
         {activeFilterCount > 0 && <div className="collection-filter-summary"><span>{filteredChamps.length} champions match your filters</span><button type="button" onClick={clearFilters}><RotateCcw aria-hidden="true" /> Clear filters</button></div>}
-        {!shardsAvailable && <p className="collection-notice" role="status">{remoteReadOnly ? 'Shard inventory is available on the desktop.' : 'Shard inventory unavailable. Owned skins are shown; refresh to check your shards.'}</p>}
+        {!shardsAvailable && <DisabledHint className="mb-2" reason={remoteReadOnly ? 'Shard inventory is available on the desktop app.' : 'Shard inventory unavailable. Owned skins are shown; refresh to check your shards.'} />}
         <div className="collection-legend" aria-label="Collection ring colors"><span><i className="is-owned" />Owned skins</span><span><i className="is-shard" />Shards to unlock</span><span><i className="is-missing" />Missing skins</span><small>Shards do not count as owned skins.</small></div>
         {selectedChampion && <section className="collection-detail" id="collection-champion-skins" aria-labelledby="collection-detail-title">
-          <header><div><h2 id="collection-detail-title" tabIndex={-1}>{selectedChampion.name} skins</h2><p>{selectedChampion.owned} / {selectedChampion.total} owned{selectedChampion.shards > 0 ? ` · ${selectedChampion.shards} shards to unlock` : ''}</p></div><div className="collection-detail__actions"><label><span className="sr-only">Sort skins</span><select value={skinSort} onChange={(event) => setSkinSort(event.target.value as SkinSort)}><option value="rarity">Highest tier</option><option value="name">Name A–Z</option></select></label><button type="button" onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')} aria-label={viewMode === 'grid' ? 'Show skins in a list' : 'Show skins in a grid'}>{viewMode === 'grid' ? <List /> : <LayoutGrid />}</button><button type="button" onClick={closeChampion} aria-label="Close champion skins"><X /></button></div></header>
-          <div className="collection-detail__body">{(visibleSkinsByChampion.get(selectedChampion.id) || []).length > 0 ? <div className={`skin-vault-cards is-${viewMode} is-${density}`}>{(visibleSkinsByChampion.get(selectedChampion.id) || []).map(renderSkinCard)}</div> : <p>No skins match the active filters for this champion. Clear filters to see every skin.</p>}</div>
+          <header><div><h2 id="collection-detail-title" tabIndex={-1}>{selectedChampion.name} skins</h2><p>{selectedChampion.owned} / {selectedChampion.total} owned{selectedChampion.shards > 0 ? ` · ${selectedChampion.shards} shards to unlock` : ''}</p></div><div className="collection-detail__actions"><GlassSelect ariaLabel="Sort skins" value={skinSort} onChange={(val) => setSkinSort(val as SkinSort)} searchable={false} className="w-[152px]" options={[{ value: 'rarity', label: 'Highest tier' }, { value: 'name', label: 'Name A–Z' }]} /><button type="button" onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')} aria-label={viewMode === 'grid' ? 'Show skins in a list' : 'Show skins in a grid'}>{viewMode === 'grid' ? <List /> : <LayoutGrid />}</button><button type="button" onClick={closeChampion} aria-label="Close champion skins"><X /></button></div></header>
+          <div className="collection-detail__body">{(visibleSkinsByChampion.get(selectedChampion.id) || []).length > 0 ? <div className={`skin-vault-cards is-${viewMode} is-${density}`}>{(visibleSkinsByChampion.get(selectedChampion.id) || []).map(renderSkinCard)}</div> : (
+            <StatePanel
+              compact
+              kind="no-results"
+              icon={Search}
+              title="No skins match your filters"
+              description={`No skins for ${selectedChampion.name} match the active search or status filter.`}
+              action={<button type="button" className="btn-secondary text-xs" onClick={clearFilters}>Reset filters</button>}
+            />
+          )}</div>
         </section>}
         <div className="collection-champion-grid" aria-label="Champion skin collections">
           {displayedChamps.map((champion) => <ChampionCollectionPortrait key={champion.id} champion={champion} shardsKnown={shardsAvailable} selected={selectedChampId === champion.id} onSelect={() => selectedChampId === champion.id ? closeChampion() : setSelectedChampId(champion.id)} />)}
         </div>
-        {displayedChamps.length === 0 && <div className="skin-vault-state"><Search aria-hidden="true" /><strong>No champions match these filters</strong><span>Try another search or clear your filters.</span><button type="button" onClick={clearFilters}>Clear filters</button></div>}
+        {displayedChamps.length === 0 && (
+          <StatePanel
+            kind={activeFilterCount > 0 ? 'no-results' : 'empty'}
+            icon={Search}
+            title={activeFilterCount > 0 ? 'No champions match these filters' : 'No skin collection loaded yet'}
+            description={activeFilterCount > 0 ? 'Try another search or reset your active filters.' : 'Connect League Client and refresh to read your skins.'}
+            action={
+              activeFilterCount > 0
+                ? <button type="button" className="btn-secondary" onClick={clearFilters}>Reset filters</button>
+                : <button type="button" className="btn-secondary" onClick={() => void loadData(true)}>Refresh</button>
+            }
+          />
+        )}
       </>}
-      {loading && <div className="skin-vault-state" role="status"><Loader2 className="animate-spin" /><strong>Loading your collection</strong><span>Reading skins and ownership from League Client…</span></div>}
-      {error && !loading && <div className="skin-vault-state is-error" role="status"><Shield /><strong>Collection unavailable</strong><span>{error}</span><button type="button" onClick={() => void loadData()}>Retry connection</button></div>}
+      {loading && allSkins.length === 0 && (
+        <div className="ro-skeleton-grid mt-2" role="status" aria-busy="true" aria-label="Loading skin collection">
+          {Array.from({ length: 8 }).map((_, index) => <SkeletonCard key={index} rows={2} />)}
+        </div>
+      )}
+      {!connected && !loading && allSkins.length === 0 && (
+        <OfflineStandby
+          icon={WifiOff}
+          title="Connect League to browse your skin library"
+          description="Sign in through Riot Client to load your owned skins, shard candidates, and champion completion rings."
+          primaryAction={
+            <button type="button" className="btn-primary" onClick={() => window.dispatchEvent(new CustomEvent('riftops:navigate', { detail: 'play' }))}>
+              Open Play &amp; Queue
+            </button>
+          }
+          secondaryAction={
+            <button type="button" className="btn-secondary" onClick={() => void loadData(true)}>
+              <RefreshCw /> Refresh
+            </button>
+          }
+          highlights={[
+            { icon: Sparkles, title: 'Owned & Missing Matrix', detail: 'Track champion completion percentages and filter unowned skins cleanly.' },
+            { icon: Gem, title: 'Loot Shard Radar', detail: 'Spot unlockable skin shards right inside every champion collection.' },
+            { icon: Bookmark, title: 'Rarity Tiers & Wishlist', detail: 'Organize favorites, wishlisted skins, legacy vaults, and Mythic releases.' },
+          ]}
+        />
+      )}
+      {connected && error && !loading && allSkins.length === 0 && (
+        <StatePanel
+          kind="error"
+          icon={Shield}
+          title="Collection unavailable"
+          description={error}
+          action={<button type="button" className="btn-secondary" onClick={() => void loadData(true)}><RefreshCw />Retry connection</button>}
+        />
+      )}
 
       {/* Fullsplash Modal Preview */}
       {previewSkin && (
@@ -787,14 +961,17 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
 
             <img
               key={previewSkin.id}
-              src={`/lol-game-data/assets/v1/champion-splashes/${previewSkin.assetChampionId || previewSkin.championId}/${previewSkin.id}.jpg`}
+              src={`https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${resolveChampionAlias(previewSkin.championName, previewSkin.championId, previewSkin.championAlias)}_${previewSkin.skinNum || 0}.jpg`}
               alt={previewSkin.name}
               width="1280"
               height="720"
               className="w-full h-96 object-cover rounded-xl border border-white/10"
-              onError={(e: any) => {
-                const alias = resolveChampionAlias(previewSkin.championName, previewSkin.championId, previewSkin.championAlias);
-                e.currentTarget.src = `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${alias}_${previewSkin.skinNum || 0}.jpg`;
+              onError={(e: SyntheticEvent<HTMLImageElement>) => {
+                const lcuSrc = `/lol-game-data/assets/v1/champion-splashes/${previewSkin.assetChampionId || previewSkin.championId}/${previewSkin.id}.jpg`;
+                if (!e.currentTarget.dataset.fallbackTried) {
+                  e.currentTarget.dataset.fallbackTried = '1';
+                  e.currentTarget.src = lcuSrc;
+                }
               }}
             />
 
@@ -817,7 +994,7 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
               <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 space-y-1">
                 <p className="text-[9px] uppercase font-black tracking-wider text-text-dim">Collection notes</p>
                 {previewSkin.description && <p className="text-xs text-text-muted leading-relaxed">{previewSkin.description}</p>}
-                {(previewSkin.isLegacy || previewSkin.unavailable) && <p className="text-[10px] text-amber-300 font-bold">Legacy or currently unavailable in the store.</p>}
+                {(previewSkin.isLegacy || previewSkin.unavailable) && <p className="text-[10px] text-cyan-300 font-bold">Legacy or currently unavailable in the store.</p>}
               </div>
             )}
 
@@ -836,16 +1013,20 @@ export default function SkinShowcase({ remoteReadOnly = false }: { remoteReadOnl
                 </button>
                 <button
                   onClick={() => toggleWishlist(previewSkin)}
-                  className="px-3 py-2 rounded-xl bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold text-xs flex items-center gap-2 cursor-pointer"
+                  className="px-3 py-2 rounded-xl bg-cyan-500/15 text-cyan-300 border border-cyan-400/30 font-bold text-xs flex items-center gap-2 cursor-pointer"
                 >
-                  <Bookmark className={`w-4 h-4 ${wishlist.has(skinKey(previewSkin)) ? 'fill-amber-300' : ''}`} />
+                  <Bookmark className={`w-4 h-4 ${wishlist.has(skinKey(previewSkin)) ? 'fill-cyan-300' : ''}`} />
                   <span>{wishlist.has(skinKey(previewSkin)) ? 'Wishlisted' : 'Wishlist'}</span>
                 </button>
                 <button
                   onClick={() => {
-                    void navigator.clipboard?.writeText(String(previewSkin.id));
-                    setCopyStatus(true);
-                    window.setTimeout(() => setCopyStatus(false), 1400);
+                    try {
+                      void navigator.clipboard?.writeText(String(previewSkin.id)).then(() => {
+                        setCopyStatus(true);
+                        if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+                        copyTimerRef.current = window.setTimeout(() => setCopyStatus(false), 1400);
+                      });
+                    } catch { /* Clipboard permission optional. */ }
                   }}
                   className="px-3 py-2 rounded-xl bg-white/[0.04] text-text-muted border border-white/[0.08] font-bold text-xs flex items-center gap-2 cursor-pointer hover:text-white"
                 >

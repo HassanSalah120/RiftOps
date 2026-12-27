@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Target release tag (for example v2.8.0)
+        description: Target release tag (for example v2.11.0)
         required: true
         type: string
 
@@ -92,12 +92,12 @@ jobs:
             if (-not $loopbackReady) {
               throw "$hostname did not resolve exclusively to 127.0.0.1 after provisioning."
             }
-            ./scripts/build-windows.ps1 `
-              -Version "${{ steps.release.outputs.version }}" `
-              -Build ${{ github.run_number }} `
-              -ProxyCertificatePath $certificate `
-              -ProxyHostname $hostname `
-              -RequireBundledProxyCertificate
+            go run ./cmd/build windows `
+              --version "${{ steps.release.outputs.version }}" `
+              --build ${{ github.run_number }} `
+              --proxy-cert $certificate `
+              --proxy-hostname $hostname `
+              --require-bundled-cert
           }
           finally {
             Remove-Item Env:RIFTOPS_PROXY_PFX_B64 -ErrorAction SilentlyContinue
@@ -179,7 +179,7 @@ jobs:
           $tag = "${{ steps.release.outputs.tag }}"
           gh release view "$tag" --repo "${{ github.repository }}" 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create "$tag" --title "RiftOps $tag" --generate-notes --repo "${{ github.repository }}"
+            gh release create "$tag" --title "RiftOps $tag" --draft --generate-notes --repo "${{ github.repository }}"
           }
           $installer = Join-Path $PWD "dist/RiftOps-Setup-${{ steps.release.outputs.version }}-x64.exe"
           $checksum = "$installer.sha256"

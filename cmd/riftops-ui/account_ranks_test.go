@@ -1,5 +1,3 @@
-
-
 package main
 
 import (
@@ -79,13 +77,15 @@ func TestAccountRanksStayBoundToAccountAndServerAndSurviveOffline(t *testing.T) 
 				{ID: "right", RiotID: "Synthetic#TEST", Region: "EUW1"},
 				{ID: "wrong-server", RiotID: "Synthetic#TEST", Region: "EUN1"},
 				{ID: "wrong-account", RiotID: "Other#TEST", Region: "EUW1"},
+				{ID: "short-code", RiotID: "Synthetic#TEST", Region: "EUW"},
+				{ID: "middle-east", RiotID: "Synthetic#TEST", Region: "ME1"},
 			}
 			result := profilesWithRanks(profiles, reloaded.Snapshot().AccountRanks)
-			if result[1].Rank != nil || result[2].Rank != nil {
+			if result[1].Rank != nil || result[2].Rank != nil || result[4].Rank != nil {
 				t.Fatal("rank leaked into a different account/server")
 			}
-			if result[0].Rank == nil {
-				t.Fatal("offline rank was lost")
+			if result[0].Rank == nil || result[3].Rank == nil || result[3].Rank.Solo.Tier != result[0].Rank.Solo.Tier {
+				t.Fatal("offline rank was lost or the short region code missed the platform cache")
 			}
 			want := "SILVER"
 			if mode == "success" {

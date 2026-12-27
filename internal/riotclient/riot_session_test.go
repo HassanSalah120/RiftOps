@@ -174,6 +174,7 @@ func TestLeagueRegionNormalizationNeverGuessesUnknownServer(t *testing.T) {
 	for _, test := range []struct{ input, want string }{
 		{"EUW", "EUW1"}, {"EUNE", "EUN1"}, {"LAN", "LA1"}, {"LAS", "LA2"},
 		{"OCE", "OC1"}, {"PH", "PH2"}, {"KR", "KR"}, {"EUW1", "EUW1"},
+		{"ME", "ME1"}, {"ME1", "ME1"}, {"NA", "NA1"},
 		{"UNKNOWN", ""}, {"", ""},
 	} {
 		if got := NormalizeLeagueRegion(test.input); got != test.want {

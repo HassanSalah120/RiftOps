@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { externalBuildURL, safeReleaseURL } from '../src/externalURL.ts';
+import { externalBuildURL, safeReleaseURL } from '../src/lib/externalURL.ts';
 
 test('release navigation only accepts the official HTTPS repository', () => {
   assert.equal(safeReleaseURL('https://github.com/HassanSalah120/RiftOps/releases/tag/v2.5.0'), 'https://github.com/HassanSalah120/RiftOps/releases/tag/v2.5.0');

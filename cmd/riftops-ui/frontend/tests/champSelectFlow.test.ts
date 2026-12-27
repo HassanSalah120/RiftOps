@@ -10,6 +10,7 @@ import {
   firstLocalPendingPick,
   hasChampSelectActionID,
   liveLocalChampSelectAction,
+  draftQueueId,
   localAssignedPosition,
   normalizeChampSelectPhase,
   normalizeChampSelectSession,
@@ -20,7 +21,12 @@ import {
   resolveDraftContext,
   runePageForPick,
   type ChampSelectSession,
-} from '../src/champSelectFlow.ts';
+} from '../src/lib/champSelectFlow.ts';
+
+test('a live Clash queue keeps the Summoner\'s Rift draft plan', () => {
+  assert.equal(draftQueueId([0, 700, 1750], 1750), 700);
+  assert.equal(draftQueueId([0, 0], 1750), 1750);
+});
 
 test('action id zero is valid', () => {
   const action = { id: 0, actorCellId: 4, type: 'ban', completed: false };

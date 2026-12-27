@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildChampionTotals, completeSkinInventory, skinShardIds } from '../src/collectionProgress.ts';
+import { buildChampionTotals, completeSkinInventory, skinShardIds } from '../src/lib/collectionProgress.ts';
 
 test('an owned-only inventory still shows unowned champions and full catalogue totals', () => {
   const ownedSkin = { id: 103001, championId: 103, ownership: { owned: true } };

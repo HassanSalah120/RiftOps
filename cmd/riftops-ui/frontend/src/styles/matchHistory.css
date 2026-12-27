@@ -1,0 +1,705 @@
+/* ═══════════════════════════════════════════════════════════════════
+   RIFTOPS MATCH INTELLIGENCE & POST-MATCH ANALYSIS
+   Luminous Frosted Sapphire-Obsidian Glass + Satin Hextech Gold
+   ═══════════════════════════════════════════════════════════════════ */
+
+.ro-history-page {
+  width: min(1440px, 100%);
+  margin: 0 auto;
+  padding: 18px 24px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  color: #f8fafc;
+}
+
+/* ─── Frosted Glass Performance Overview Card ─── */
+.ro-history-overview {
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.028);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ro-history-overview__grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+}
+
+.ro-history-winrate-donut {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 16px 10px 12px;
+  border-radius: 12px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.032);
+  box-shadow: none;
+}
+
+.ro-history-donut-svg {
+  position: relative;
+  width: 54px;
+  height: 54px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.ro-history-donut-svg svg {
+  transform: rotate(-90deg);
+}
+
+.ro-history-donut-pct {
+  position: absolute;
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+
+.ro-history-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ro-history-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 13px;
+  border-radius: 12px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.032);
+  box-shadow: none;
+  min-width: 0;
+}
+
+.ro-history-kpi small {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #9794ac;
+}
+
+.ro-history-kpi strong {
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ro-history-trend-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ro-history-trend-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+}
+
+.ro-history-trend-pill {
+  flex: 1;
+  max-width: 28px;
+  height: 20px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  transition: transform 130ms ease;
+}
+
+.ro-history-trend-pill.is-win {
+  background: rgba(16, 185, 129, 0.22);
+  border: 0;
+  color: #6ee7b7;
+}
+
+.ro-history-trend-pill.is-loss {
+  background: rgba(244, 63, 94, 0.20);
+  border: 0;
+  color: #fda4af;
+}
+
+/* ─── Unified Frosted Command Filter Bar ─── */
+.ro-history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(155deg, rgba(28, 36, 62, 0.48) 0%, rgba(16, 22, 40, 0.46) 100%);
+  backdrop-filter: blur(18px) saturate(145%);
+  box-shadow: 0 10px 26px rgba(3, 5, 14, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.11);
+}
+
+.ro-history-search {
+  flex: 1;
+  min-width: 210px;
+  max-width: 340px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.055);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.ro-history-search:focus-within {
+  border-color: rgba(var(--accent-rgb), 0.55);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ro-history-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: #f2ece1;
+  font-size: 12px;
+  outline: none;
+}
+
+.ro-history-search input::placeholder {
+  color: #798499;
+}
+
+.ro-history-filter-selects {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ro-history-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--color-primary-bright);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ro-history-reset-btn:hover {
+  background: rgba(var(--accent-rgb), 0.22);
+}
+
+/* ─── Redesigned Match Row Card ─── */
+.ro-match-card {
+  position: relative;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.028);
+  box-shadow: none;
+  overflow: hidden;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.ro-match-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  z-index: 2;
+}
+
+.ro-match-card.is-victory {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.11) 0%, rgba(255, 255, 255, 0.026) 44%);
+}
+
+.ro-match-card.is-defeat {
+  background: linear-gradient(90deg, rgba(244, 63, 94, 0.10) 0%, rgba(255, 255, 255, 0.026) 44%);
+}
+
+.ro-match-card.is-victory::before {
+  background: #10b981;
+}
+
+.ro-match-card.is-defeat::before {
+  background: #f43f5e;
+}
+
+.ro-match-card:hover {
+  border-color: rgba(var(--accent-rgb), 0.34);
+}
+
+.ro-match-card.is-expanded {
+  border-color: rgba(var(--accent-rgb), 0.46);
+  box-shadow: 0 18px 42px rgba(3, 5, 14, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.ro-match-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.1fr) minmax(135px, 0.65fr) minmax(150px, 0.72fr) auto auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px 12px 18px;
+}
+
+.ro-match-card.is-compact .ro-match-row {
+  padding: 8px 14px 8px 16px;
+  gap: 10px;
+}
+
+.ro-match-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ro-match-avatar-box {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 0;
+  background: rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+
+.ro-match-card.is-compact .ro-match-avatar-box {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+}
+
+.ro-match-avatar-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ro-match-spells-runes {
+  display: grid;
+  grid-template-columns: repeat(2, 18px);
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.ro-match-spells-runes img {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 0;
+  background: rgba(0, 0, 0, 0.3);
+  object-fit: cover;
+}
+
+.ro-match-outcome-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.ro-match-outcome-pill.is-win {
+  background: rgba(16, 185, 129, 0.16);
+  border: 0;
+  color: #6ee7b7;
+}
+
+.ro-match-outcome-pill.is-loss {
+  background: rgba(244, 63, 94, 0.16);
+  border: 0;
+  color: #fda4af;
+}
+
+.ro-match-queue-chip {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #b6b3c9;
+  white-space: nowrap;
+}
+
+.ro-match-kda-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-inline: 12px;
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ro-match-kda-score {
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #f6efe0;
+}
+
+.ro-match-kda-ratio {
+  font-size: 11px;
+  font-weight: 700;
+  color: #9ba6b8;
+}
+
+.ro-match-telemetry-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-inline: 12px;
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 11px;
+  color: #9ba6b8;
+}
+
+.ro-match-telemetry-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ro-match-telemetry-row strong {
+  color: #dbe3f0;
+  font-weight: 700;
+}
+
+.ro-match-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ro-match-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 130ms ease, background 130ms ease, color 130ms ease;
+}
+
+.ro-match-icon-btn:hover:not(:disabled) {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: rgba(255, 255, 255, 0.09);
+  color: #f8ebca;
+}
+
+.ro-match-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ro-match-details-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(var(--accent-rgb), 0.36);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--color-primary-bright);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 130ms ease;
+}
+
+.ro-match-details-btn:hover,
+.ro-match-details-btn[aria-expanded='true'] {
+  border-color: rgba(165, 243, 252, 0.70);
+  background: rgba(var(--accent-rgb), 0.22);
+  color: #f8ebca;
+}
+
+/* ─── Expanded Frosted Post-Match Analysis Panel ─── */
+.ro-match-detail {
+  padding: 16px 18px 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  background: linear-gradient(180deg, rgba(16, 22, 42, 0.72) 0%, rgba(12, 16, 32, 0.78) 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ro-match-detail__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.062) 0%, rgba(255, 255, 255, 0.024) 100%);
+}
+
+.ro-match-detail__tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 0;
+}
+
+.ro-match-detail__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: #9794ac;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ro-match-detail__tab.is-active {
+  background: rgba(var(--accent-rgb), 0.18);
+  color: #f8fafc;
+}
+
+.ro-match-detail__kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ro-match-detail__kpi {
+  padding: 10px 13px;
+  border-radius: 11px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.036);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ro-match-detail__kpi small {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #9794ac;
+}
+
+.ro-match-detail__kpi strong {
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+
+.ro-match-detail__kpi span {
+  font-size: 11px;
+  color: #9ba6b8;
+}
+
+/* Team Scoreboard Cards */
+.ro-match-team {
+  border-radius: 12px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.032);
+  overflow: hidden;
+}
+
+.ro-match-team.is-yours {
+  box-shadow: inset 2px 0 0 rgba(var(--accent-rgb), 0.55);
+}
+
+.ro-match-team.is-enemy {
+  box-shadow: inset 2px 0 0 rgba(244, 63, 94, 0.55);
+}
+
+.ro-match-team__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ro-match-team__objectives {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: #aeb8c9;
+}
+
+.ro-match-team__objectives span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ro-score-row {
+  display: grid;
+  grid-template-columns: minmax(175px, 1.2fr) minmax(95px, 0.6fr) minmax(135px, 0.9fr) minmax(150px, 0.9fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.055);
+  font-size: 12px;
+}
+
+.ro-score-row:first-child {
+  border-top: 0;
+}
+
+.ro-score-row.is-me {
+  background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.14) 0%, rgba(var(--accent-rgb), 0.03) 70%);
+}
+
+.ro-score-row__player {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.ro-score-row__player img {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.ro-score-row__dmg-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ro-score-row__dmg-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.ro-score-row__dmg-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--color-primary) 0%, var(--color-primary) 100%);
+}
+
+/* Damage Breakdown Tab */
+.ro-combat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ro-combat-card {
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.045);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ro-combat-card h4 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-primary);
+}
+
+@media (max-width: 1100px) {
+  .ro-history-overview__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ro-history-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .ro-match-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .ro-match-kda-cell,
+  .ro-match-telemetry-cell {
+    border-left: 0;
+    padding-inline: 0;
+  }
+
+  .ro-score-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+@media (max-width: 720px) {
+  .ro-history-page {
+    padding: 12px 12px 28px;
+  }
+
+  .ro-history-kpis,
+  .ro-match-detail__kpis,
+  .ro-combat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

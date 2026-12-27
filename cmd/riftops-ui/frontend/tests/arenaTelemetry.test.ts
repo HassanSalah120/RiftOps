@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { arenaEventKey, arenaEventLabel, normalizeArenaAugments, normalizeArenaMatch, normalizeArenaTelemetry } from '../src/arenaTelemetry.ts';
+import { arenaEventKey, arenaEventLabel, normalizeArenaAugments, normalizeArenaMatch, normalizeArenaTelemetry } from '../src/lib/arenaTelemetry.ts';
 
 test('Arena event metadata is normalized without inventing a mode', () => {
   assert.equal(arenaEventKey({ id: 1700, name: 'Arena Bravery' }), 'bravery');

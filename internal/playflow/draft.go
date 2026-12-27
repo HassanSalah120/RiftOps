@@ -3,16 +3,12 @@ package playflow
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"sort"
-	"strconv"
+	"github.com/HassanSalah120/RiftOps/internal/qol"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
-	"log/slog"
-
-	"github.com/HassanSalah120/RiftOps/internal/qol"
 )
 
 const (
@@ -71,7 +67,9 @@ type draftAttempt struct {
 	championID      int
 	firstSeen       time.Time
 	ownHoverID      int
+	preHoverID      int
 	hoverConfirmed  bool
+	blockedReason   string
 	mutationBlocked bool
 	runeAttempted   bool
 	runeWarning     bool
@@ -123,6 +121,7 @@ type draftRuntime struct {
 	aramLastChampion    int
 	aramRequested       int
 	aramManual          bool
+	banSubmitted        bool
 	aramSwapAttempted   map[int]bool
 	events              []DraftEvent
 	onEvent             func(DraftEvent)
@@ -179,6 +178,9 @@ func (runtime *draftRuntime) step(ctx context.Context, client Client, prefs qol.
 		runtime.sessionKey = key
 	}
 	kind := classifyChampSession(session, fallbackKind, fallbackQueueID)
+	if !runtime.banSubmitted && localBanAlreadyLocked(session) {
+		runtime.banSubmitted = true
+	}
 	if runtime.attempt.lockSubmitted {
 		return runtime.observeSubmittedLock(session, now), 0, nil
 	}
@@ -208,6 +210,12 @@ func (runtime *draftRuntime) step(ctx context.Context, client Client, prefs qol.
 	if kind == QueueARAM && actionType == "ban" {
 		return "ARAM does not use automatic bans. RiftOps left League's placeholder action untouched.", 0, nil
 	}
+	// Primary and fallback are one ban choice. Clash publishes later ban slots
+	// on the same cell after that ban locks; spending the fallback there leaves
+	// the rest of the draft with no ban and looks like auto-ban turned off.
+	if actionType == "ban" && runtime.banSubmitted {
+		return "Your ban is already locked. Later ban slots stay manual.", 0, nil
+	}
 	// Custom Draft exposes the first ban as in-progress during PLANNING, but
 	// Riot's team-builder service rejects updates until BAN_PICK while the
 	// local LCU still reports HTTP 204. Do not create an attempt or submit a
@@ -218,6 +226,24 @@ func (runtime *draftRuntime) step(ctx context.Context, client Client, prefs qol.
 	}
 	actionKey := fmt.Sprintf("%s:%d:%s", key, *action.ID, actionType)
 	role := localAssignedRole(session)
+	if role == "" && summonersRiftClash(session.QueueID, fallbackQueueID) {
+		if source, ok := client.(interface {
+			ClashRosterPosition(context.Context) (string, error)
+		}); ok {
+			if lane, err := source.ClashRosterPosition(ctx); err == nil {
+				switch lane {
+				case "TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY":
+					role = lane
+				}
+			}
+		}
+	}
+	if role == "" && summonersRiftClash(session.QueueID, fallbackQueueID) {
+		switch prefs.PrimaryRole {
+		case "TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY":
+			role = prefs.PrimaryRole
+		}
+	}
 	if kind == QueueCustom && role == "" {
 		// Custom lobbies do not assign matchmaking lanes. The role selected in
 		// Play & Queue is therefore the user's explicit draft context, unless it
@@ -248,33 +274,47 @@ func (runtime *draftRuntime) step(ctx context.Context, client Client, prefs qol.
 	}
 	runtime.attempt.actionID = *action.ID
 	runtime.attempt.actionType = actionType
+	if actionType == "pick" && !prefs.AutoPick {
+		return runtime.noteSkip(timerPhase, action, actionType, "Auto-pick is off. Choose a champion in League.")
+	}
+	if actionType == "ban" && prefs.BanChampionID <= 0 && prefs.FallbackBanChampionID <= 0 {
+		return runtime.noteSkip(timerPhase, action, actionType, "No ban champion is saved. This ban stays manual.")
+	}
 	if runtime.manualActions[actionKey] {
 		return "Manual champion choice detected. RiftOps is paused for this turn.", 0, nil
 	}
 
 	currentIntent := localPickIntent(session, *action.ID)
-	if currentIntent > 0 && currentIntent != runtime.attempt.ownHoverID {
-		runtime.manualActions[actionKey] = true
-		runtime.addEvent(DraftEvent{
-			Phase:      timerPhase,
-			Type:       EventManualIntervention,
-			ActionID:   *action.ID,
-			ActionType: actionType,
-			ChampionID: currentIntent,
-			Outcome:    "manual_override",
-			Reason:     "Manual champion choice detected. RiftOps is paused for this turn.",
-		})
-		return "Manual champion choice detected. RiftOps is paused for this turn.", 0, nil
+	if currentIntent > 0 && currentIntent != runtime.attempt.ownHoverID && configuredDraftChampion(prefs, actionType, currentIntent) {
+		// The hovered champion is one of the saved choices. League or the
+		// picker selected it before this attempt recorded the hover, so lock
+		// it instead of treating the saved choice as a manual pause.
+		runtime.attempt.ownHoverID = currentIntent
+		runtime.attempt.championID = currentIntent
+		runtime.attempt.hoverConfirmed = true
+	} else if currentIntent > 0 && currentIntent != runtime.attempt.ownHoverID && runtime.attempt.preHoverID != currentIntent {
+		if plannedHighlightBeforeOwnHover(kind, actionType, runtime, prefs) {
+			runtime.attempt.preHoverID = currentIntent
+		} else {
+			runtime.manualActions[actionKey] = true
+			runtime.addEvent(DraftEvent{
+				Phase:      timerPhase,
+				Type:       EventManualIntervention,
+				ActionID:   *action.ID,
+				ActionType: actionType,
+				ChampionID: currentIntent,
+				Outcome:    "manual_override",
+				Reason:     "Manual champion choice detected. RiftOps is paused for this turn.",
+			})
+			return "Manual champion choice detected. RiftOps is paused for this turn.", 0, nil
+		}
 	}
 	if runtime.attempt.mutationBlocked {
 		return "League did not confirm the previous draft request. RiftOps will not retry it automatically.", 0, nil
 	}
 
 	if actionType == "ban" && !prefs.AutoBan {
-		return "Auto-ban is off. Choose a ban in League.", 0, nil
-	}
-	if actionType == "pick" && !prefs.AutoPick {
-		return "Auto-pick is off. Choose a champion in League.", 0, nil
+		return runtime.noteSkip(timerPhase, action, actionType, "Auto-ban is off. Choose a ban in League.")
 	}
 
 	available, availableErr := fetchDraftAvailability(ctx, client, kind, actionType)
@@ -283,6 +323,12 @@ func (runtime *draftRuntime) step(ctx context.Context, client Client, prefs qol.
 			return "League has not published ARAM cards for this action. RiftOps is waiting instead of guessing.", 0, nil
 		}
 		return "League's live champion choices are unavailable. RiftOps is waiting instead of guessing.", 0, nil
+	}
+	// Ranked and Flex often publish [-1] for the ban catalogue while still
+	// accepting the player's ban. A list with no real champion id is that
+	// sentinel, so the saved ban remains eligible instead of waiting forever.
+	if actionType == "ban" && kind != QueueARAM && !hasPositiveChampionID(available) {
+		available = configuredBanIDs(prefs)
 	}
 	if len(available) == 0 && kind == QueueARAM {
 		return "League has not published ARAM cards for this action. RiftOps is waiting instead of guessing.", 0, nil
@@ -293,16 +339,20 @@ func (runtime *draftRuntime) step(ctx context.Context, client Client, prefs qol.
 	occupied := occupiedChampionIDs(session, *action.ID)
 	candidate, runePageID, reason := runtime.chooseCandidate(session, prefs, kind, actionType, actionKey, role, available, occupied)
 	if candidate == 0 {
-		runtime.addEvent(DraftEvent{
-			Phase:      timerPhase,
-			Type:       EventFailedOrBlocked,
-			ActionID:   *action.ID,
-			ActionType: actionType,
-			Outcome:    "blocked",
-			Reason:     reason,
-		})
+		if runtime.attempt.blockedReason != reason {
+			runtime.attempt.blockedReason = reason
+			runtime.addEvent(DraftEvent{
+				Phase:      timerPhase,
+				Type:       EventFailedOrBlocked,
+				ActionID:   *action.ID,
+				ActionType: actionType,
+				Outcome:    "blocked",
+				Reason:     reason,
+			})
+		}
 		return reason, 0, nil
 	}
+	runtime.attempt.blockedReason = ""
 	if runtime.attempt.championID != candidate {
 		runtime.attempt.championID = candidate
 		runtime.attempt.ownHoverID = 0
@@ -321,12 +371,16 @@ func (runtime *draftRuntime) step(ctx context.Context, client Client, prefs qol.
 		})
 	}
 
-	if kind == QueueArena || kind == QueueARAM {
+	// Arena and ARAM picks lock through the special-pick path. Their ban actions
+	// stay on the normal ban path so the lock is sent as a ban. Sending a ban
+	// through the pick locker makes League's action type fail the lock check.
+	if actionType == "pick" && (kind == QueueArena || kind == QueueARAM) {
 		return runtime.executeSpecialPick(ctx, client, session, action, actionKey, candidate, kind, now)
 	}
 
 	if !runtime.attempt.hoverConfirmed {
-		if err := runtime.hoverAndConfirm(ctx, client, actionKey, *action.ID, actionType, candidate, timerPhase); err != nil {
+		inProgress := action.IsInProgress != nil && *action.IsInProgress
+		if err := runtime.hoverAndConfirm(ctx, client, actionKey, *action.ID, actionType, candidate, timerPhase, inProgress); err != nil {
 			return err.Error(), 0, nil
 		}
 		return fmt.Sprintf("%s %d is hovered. RiftOps is waiting for the configured lock time.", titleAction(actionType), candidate), 0, nil
@@ -380,6 +434,9 @@ func (runtime *draftRuntime) observeSubmittedLock(session champSession, now time
 	action := actionByID(session, runtime.attempt.actionID)
 	if action == nil {
 		actionType := runtime.attempt.actionType
+		if actionType == "ban" {
+			runtime.banSubmitted = true
+		}
 		runtime.addEvent(DraftEvent{
 			Phase:      "BAN_PICK",
 			Type:       EventLockConfirmed,
@@ -394,6 +451,9 @@ func (runtime *draftRuntime) observeSubmittedLock(session champSession, now time
 	}
 	if action.Completed {
 		actionType := runtime.attempt.actionType
+		if actionType == "ban" {
+			runtime.banSubmitted = true
+		}
 		runtime.addEvent(DraftEvent{
 			Phase:      "BAN_PICK",
 			Type:       EventLockConfirmed,
@@ -526,6 +586,29 @@ func localPickIntent(session champSession, actionID int) int {
 	return localActionHover(session, actionID)
 }
 
+func summonersRiftClash(queueIDs ...int) bool {
+	for _, id := range queueIDs {
+		if id == 700 {
+			return true
+		}
+	}
+	return false
+}
+
+func localBanAlreadyLocked(session champSession) bool {
+	for _, turn := range session.Actions {
+		for _, action := range turn {
+			if normalizeActionType(action.Type) != "ban" || !action.Completed || action.ChampionID <= 0 {
+				continue
+			}
+			if action.ActorCellID == session.LocalPlayerCellID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func localAssignedRole(session champSession) string {
 	member := localMember(session)
 	if member == nil {
@@ -572,528 +655,39 @@ func occupiedChampionIDs(session champSession, excludedActionID int) map[int]boo
 	return occupied
 }
 
-func fetchDraftAvailability(ctx context.Context, client Client, kind QueueKind, actionType string) ([]int, error) {
-	requestCtx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
-	defer cancel()
-	var body []byte
-	var err error
-	if kind == QueueArena || kind == QueueARAM {
-		body, err = client.FetchChampSelectSubset(requestCtx)
-		if err == nil {
-			if ids := parseChampionIDs(body); len(ids) > 0 {
-				return ids, nil
-			}
-		}
-		if kind == QueueARAM {
-			return nil, err
+func hasPositiveChampionID(ids []int) bool {
+	for _, id := range ids {
+		if id > 0 {
+			return true
 		}
 	}
-	if actionType == "ban" {
-		body, err = client.FetchChampSelectBannable(requestCtx)
-	} else {
-		body, err = client.FetchChampSelectPickable(requestCtx)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return parseChampionIDs(body), nil
+	return false
 }
 
-func parseChampionIDs(body []byte) []int {
-	var raw any
-	if json.Unmarshal(body, &raw) != nil {
-		return nil
-	}
-	seen := map[int]bool{}
-	ids := make([]int, 0)
-	var visit func(any)
-	visit = func(value any) {
-		switch typed := value.(type) {
-		case float64:
-			id := int(typed)
-			if id > 0 && !seen[id] {
-				seen[id] = true
-				ids = append(ids, id)
-			}
-		case []any:
-			for _, item := range typed {
-				visit(item)
-			}
-		case map[string]any:
-			for _, key := range []string{"championId", "championID", "id"} {
-				if candidate, ok := typed[key]; ok {
-					visit(candidate)
-					return
-				}
-			}
+func configuredBanIDs(prefs qol.PlayFlowPreferences) []int {
+	ids := make([]int, 0, 2)
+	for _, id := range []int{prefs.BanChampionID, prefs.FallbackBanChampionID} {
+		if id > 0 {
+			ids = append(ids, id)
 		}
 	}
-	visit(raw)
 	return ids
 }
 
-func (runtime *draftRuntime) chooseCandidate(session champSession, prefs qol.PlayFlowPreferences, kind QueueKind, actionType, actionKey, role string, available []int, occupied map[int]bool) (int, int, string) {
-	availableSet := map[int]bool{}
-	for _, id := range available {
-		availableSet[id] = true
-	}
-	allowed := func(id int) bool {
-		return id > 0 && !occupied[id] && availableSet[id]
+func configuredDraftChampion(prefs qol.PlayFlowPreferences, actionType string, championID int) bool {
+	if championID <= 0 {
+		return false
 	}
 	if actionType == "ban" {
-		for _, id := range []int{prefs.BanChampionID, prefs.FallbackBanChampionID} {
-			if allowed(id) {
-				return id, 0, ""
-			}
-		}
-		return 0, 0, "Neither configured ban is available. RiftOps left the turn open for a manual choice."
+		return championID == prefs.BanChampionID || championID == prefs.FallbackBanChampionID
 	}
-	if kind == QueueArena {
-		for _, item := range prefs.ArenaPickPriority {
-			switch item.Type {
-			case "bravery":
-				if !runtime.braveryRejected[actionKey] {
-					return arenaBraveryChampionID, 0, ""
-				}
-			case "champion":
-				if allowed(item.ChampionID) {
-					return item.ChampionID, 0, ""
-				}
-			case "firstAvailable":
-				for _, id := range available {
-					if allowed(id) {
-						return id, 0, ""
-					}
-				}
-			}
-		}
-		return 0, 0, "No Arena priority choice is currently available. RiftOps is waiting for League."
+	if championID == prefs.PickChampionID || championID == prefs.FallbackPickChampionID {
+		return true
 	}
-	if kind == QueueARAM {
-		for _, id := range prefs.ARAMChampionPriority {
-			if allowed(id) {
-				return id, 0, ""
-			}
-		}
-		for _, id := range available {
-			if allowed(id) {
-				return id, 0, ""
-			}
-		}
-		return 0, 0, "No ARAM card is currently available. RiftOps will not reroll."
-	}
-	primary, fallback, primaryRune, fallbackRune := prefs.PickChampionID, prefs.FallbackPickChampionID, prefs.PickRunePageID, prefs.FallbackPickRunePageID
-	if prefs.RoleAwarePicks && (kind == QueueRoleBased || kind == QueueCustom) {
-		if role == "" {
-			return 0, 0, "Waiting for League to assign a lane. RiftOps will not guess for Fill."
-		}
-		plan, ok := prefs.RolePickPlans[role]
-		if !ok || (plan.PickChampionID <= 0 && plan.FallbackPickChampionID <= 0) {
-			return 0, 0, fmt.Sprintf("No %s pick plan is configured. RiftOps left the turn open for a manual choice.", role)
-		}
-		primary, fallback, primaryRune, fallbackRune = plan.PickChampionID, plan.FallbackPickChampionID, plan.PickRunePageID, plan.FallbackPickRunePageID
-	}
-	if allowed(primary) {
-		return primary, primaryRune, ""
-	}
-	if allowed(fallback) {
-		if fallbackRune <= 0 {
-			fallbackRune = primaryRune
-		}
-		return fallback, fallbackRune, ""
-	}
-	return 0, 0, "Neither configured pick is available. RiftOps left the turn open for a manual choice."
-}
-
-func (runtime *draftRuntime) hoverAndConfirm(ctx context.Context, client Client, actionKey string, actionID int, actionType string, championID int, timerPhase string) error {
-	start := time.Now()
-	runtime.addEvent(DraftEvent{
-		Phase:      timerPhase,
-		Type:       EventHoverAttempt,
-		ActionID:   actionID,
-		ActionType: actionType,
-		ChampionID: championID,
-		Outcome:    "attempting",
-	})
-	if runtime.logger != nil {
-		runtime.logger.Debug("hover attempt", "actionID", actionID, "championID", championID)
-	}
-	actionCtx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
-	err := client.UpdateChampSelectAction(actionCtx, actionID, championID, false)
-	cancel()
-	durationMS := time.Since(start).Milliseconds()
-	session, readErr := fetchChampSession(ctx, client)
-	if readErr == nil {
-		if current := actionByID(session, actionID); current != nil && current.ChampionID == championID {
-			runtime.attempt.ownHoverID = championID
-			runtime.attempt.hoverConfirmed = true
-			if runtime.logger != nil {
-				runtime.logger.Debug("hover confirmed", "actionID", actionID, "championID", championID)
-			}
-			runtime.addEvent(DraftEvent{
-				Phase:      timerPhase,
-				Type:       EventHoverConfirmed,
-				ActionID:   actionID,
-				ActionType: actionType,
-				ChampionID: championID,
-				DurationMS: durationMS,
-				Outcome:    "confirmed",
-			})
-			return nil
+	for _, plan := range prefs.RolePickPlans {
+		if championID == plan.PickChampionID || championID == plan.FallbackPickChampionID {
+			return true
 		}
 	}
-	runtime.attempt.mutationBlocked = true
-	reason := "League accepted the hover request but did not report the selection. RiftOps will not submit it again."
-	if err != nil {
-		reason = "League did not confirm the hover. RiftOps will not retry an ambiguous request."
-	}
-	runtime.addEvent(DraftEvent{
-		Phase:      timerPhase,
-		Type:       EventFailedOrBlocked,
-		ActionID:   actionID,
-		ActionType: actionType,
-		ChampionID: championID,
-		DurationMS: durationMS,
-		Outcome:    "failed",
-		Reason:     reason,
-	})
-	return errors.New(reason)
-}
-
-func (runtime *draftRuntime) lockAfterRefetch(ctx context.Context, client Client, previous champSession, actionKey string, actionID int, actionType string, championID int, now time.Time) (string, error) {
-	latest, err := fetchChampSession(ctx, client)
-	if err != nil {
-		return "Waiting for League to confirm the current action…", nil
-	}
-	current := currentLocalAction(latest)
-	if current == nil || current.ID == nil || *current.ID != actionID || normalizeActionType(current.Type) != actionType {
-		return "League advanced the draft action. The stale lock was cancelled.", nil
-	}
-	if current.IsInProgress == nil || !*current.IsInProgress {
-		return "Waiting for League to mark this action in progress before locking…", nil
-	}
-	intent := localPickIntent(latest, actionID)
-	if intent != 0 && intent != championID {
-		runtime.manualActions[actionKey] = true
-		runtime.addEvent(DraftEvent{
-			Phase:      "BAN_PICK",
-			Type:       EventManualIntervention,
-			ActionID:   actionID,
-			ActionType: actionType,
-			ChampionID: intent,
-			Outcome:    "manual_override",
-			Reason:     "Manual champion choice detected before lock.",
-		})
-		return "Manual champion choice detected. RiftOps is paused for this turn.", nil
-	}
-	if current.ChampionID != 0 && current.ChampionID != championID {
-		runtime.manualActions[actionKey] = true
-		runtime.addEvent(DraftEvent{
-			Phase:      "BAN_PICK",
-			Type:       EventManualIntervention,
-			ActionID:   actionID,
-			ActionType: actionType,
-			ChampionID: current.ChampionID,
-			Outcome:    "manual_override",
-			Reason:     "Manual champion choice detected before lock.",
-		})
-		return "Manual champion choice detected. RiftOps is paused for this turn.", nil
-	}
-
-	remainingDur, _ := correctedTimerRemaining(latest, now)
-	remainingMS := remainingDur.Milliseconds()
-
-	runtime.attempt.lockSubmitted = true
-	runtime.attempt.lockSubmittedAt = now
-	start := time.Now()
-	runtime.addEvent(DraftEvent{
-		Phase:            "BAN_PICK",
-		Type:             EventLockAttempt,
-		ActionID:         actionID,
-		ActionType:       actionType,
-		ChampionID:       championID,
-		TimerRemainingMS: remainingMS,
-		Outcome:          "attempting",
-	})
-
-	actionCtx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
-	err = client.UpdateChampSelectAction(actionCtx, actionID, championID, true)
-	cancel()
-	durationMS := time.Since(start).Milliseconds()
-
-	confirmed, readErr := fetchChampSession(ctx, client)
-	if readErr == nil {
-		if action := actionByID(confirmed, actionID); action == nil || action.Completed {
-			runtime.addEvent(DraftEvent{
-				Phase:            "BAN_PICK",
-				Type:             EventLockConfirmed,
-				ActionID:         actionID,
-				ActionType:       actionType,
-				ChampionID:       championID,
-				DurationMS:       durationMS,
-				TimerRemainingMS: remainingMS,
-				Outcome:          "confirmed",
-			})
-			return titleAction(actionType) + " locked.", nil
-		}
-	}
-	if err != nil {
-		runtime.attempt.lockSubmitted = false
-		runtime.attempt.mutationBlocked = true
-		runtime.addEvent(DraftEvent{
-			Phase:            "BAN_PICK",
-			Type:             EventFailedOrBlocked,
-			ActionID:         actionID,
-			ActionType:       actionType,
-			ChampionID:       championID,
-			DurationMS:       durationMS,
-			TimerRemainingMS: remainingMS,
-			Outcome:          "failed",
-			Reason:           err.Error(),
-		})
-		return "League did not confirm the lock. RiftOps will not retry an ambiguous request.", nil
-	}
-	return "Lock submitted. Waiting for League confirmation…", nil
-}
-
-func (runtime *draftRuntime) executeSpecialPick(ctx context.Context, client Client, session champSession, action *champAction, actionKey string, championID int, kind QueueKind, now time.Time) (string, int64, error) {
-	if action.IsInProgress == nil || !*action.IsInProgress {
-		return "Waiting for League to activate the special-mode pick…", 0, nil
-	}
-	if !runtime.attempt.hoverConfirmed {
-		err := runtime.hoverAndConfirm(ctx, client, actionKey, *action.ID, "pick", championID, "SPECIAL_PICK")
-		if err != nil {
-			if kind == QueueArena && championID == arenaBraveryChampionID {
-				runtime.braveryRejected[actionKey] = true
-				runtime.attempt = draftAttempt{key: runtime.attempt.key, firstSeen: runtime.attempt.firstSeen}
-				return "League rejected Bravery. Trying the next Arena priority…", 0, nil
-			}
-			return err.Error(), 0, nil
-		}
-	}
-	latest, err := fetchChampSession(ctx, client)
-	if err != nil {
-		return "Waiting for League to confirm the special-mode selection…", 0, nil
-	}
-	current := currentLocalAction(latest)
-	if current == nil || current.ID == nil || *current.ID != *action.ID {
-		return "League advanced the special-mode selection.", 0, nil
-	}
-	if current.ChampionID != championID && localPickIntent(latest, *action.ID) != championID {
-		if kind == QueueArena && championID == arenaBraveryChampionID {
-			runtime.braveryRejected[actionKey] = true
-			runtime.attempt = draftAttempt{key: runtime.attempt.key, firstSeen: runtime.attempt.firstSeen}
-			return "League rejected Bravery. Trying the next Arena priority…", 0, nil
-		}
-		runtime.attempt.mutationBlocked = true
-		return "League did not confirm the special-mode selection. RiftOps will not retry it.", 0, nil
-	}
-	message, lockErr := runtime.lockAfterRefetch(ctx, client, session, actionKey, *action.ID, "pick", championID, now)
-	return message, 0, lockErr
-}
-
-func actionByID(session champSession, actionID int) *champAction {
-	for turnIndex := range session.Actions {
-		for actionIndex := range session.Actions[turnIndex] {
-			action := &session.Actions[turnIndex][actionIndex]
-			if action.ID != nil && *action.ID == actionID {
-				return action
-			}
-		}
-	}
-	return nil
-}
-
-func lockReady(mode string, seconds int, session champSession, firstSeen, now time.Time) (bool, int64, string) {
-	seconds = max(1, min(60, seconds))
-	switch mode {
-	case "immediate":
-		return true, 0, ""
-	case "after":
-		remaining := time.Duration(seconds)*time.Second - now.Sub(firstSeen)
-		if remaining <= 0 {
-			return true, 0, ""
-		}
-		return false, remaining.Milliseconds(), fmt.Sprintf("Waiting %d seconds after this action began before locking.", seconds)
-	case "last-second":
-		remaining, ok := correctedTimerRemaining(session, now)
-		if !ok {
-			return false, 0, "League's draft timer is unavailable. RiftOps will not guess the lock time."
-		}
-		threshold := time.Duration(seconds) * time.Second
-		// The 350 ms window absorbs normal LCU polling jitter. If remaining time
-		// has reached the threshold (or passed it during a lag spike down to 0),
-		// attempting the lock is safer than refusing to lock and causing an AFK dodge.
-		if remaining <= threshold+350*time.Millisecond {
-			return true, 0, ""
-		}
-		return false, (remaining - threshold).Milliseconds(), ""
-	default:
-		return false, 0, "The configured draft timing is invalid."
-	}
-}
-
-func correctedTimerRemaining(session champSession, now time.Time) (time.Duration, bool) {
-	timer := session.Timer
-	if timer.IsInfinite {
-		return 24 * time.Hour, true
-	}
-	if timer.Phase == "" && timer.TotalTimeInPhase <= 0 && timer.InternalNowInEpochMS <= 0 &&
-		timer.AdjustedTimeLeftInPhase <= 0 && timer.TimeLeftInPhase <= 0 && timer.TimeLeft <= 0 {
-		return 0, false
-	}
-	remainingMS := timer.AdjustedTimeLeftInPhase
-	if remainingMS <= 0 {
-		remainingMS = timer.TimeLeftInPhase
-	}
-	if remainingMS <= 0 {
-		remainingMS = timer.TimeLeft
-	}
-	if timer.TotalTimeInPhase > 0 && remainingMS > timer.TotalTimeInPhase {
-		remainingMS = timer.TotalTimeInPhase
-	}
-	if timer.InternalNowInEpochMS > 0 {
-		elapsed := float64(now.UnixMilli()) - timer.InternalNowInEpochMS
-		if elapsed > 0 {
-			remainingMS -= elapsed
-		}
-	}
-	if remainingMS < 0 {
-		remainingMS = 0
-	}
-	return time.Duration(remainingMS * float64(time.Millisecond)), true
-}
-
-func (runtime *draftRuntime) maybeSwapARAMBench(ctx context.Context, client Client, session champSession, priority []int) string {
-	member := localMember(session)
-	if member == nil || member.ChampionID <= 0 {
-		return ""
-	}
-	current := member.ChampionID
-	if runtime.aramLastChampion > 0 && current != runtime.aramLastChampion {
-		if runtime.aramRequested == current {
-			runtime.aramRequested = 0
-		} else {
-			runtime.aramManual = true
-		}
-	}
-	runtime.aramLastChampion = current
-	if runtime.aramManual {
-		return "Manual ARAM swap detected. RiftOps stopped bench automation for this session."
-	}
-	bench := map[int]bool{}
-	for _, champion := range session.BenchChampions {
-		if champion.ChampionID > 0 {
-			bench[champion.ChampionID] = true
-		}
-	}
-	if len(bench) == 0 || len(priority) == 0 {
-		return ""
-	}
-	rank := func(championID int) int {
-		for index, id := range priority {
-			if id == championID {
-				return index
-			}
-		}
-		return len(priority) + 1
-	}
-	currentRank := rank(current)
-	target := 0
-	for _, championID := range priority {
-		if bench[championID] && rank(championID) < currentRank {
-			target = championID
-			break
-		}
-	}
-	if target == 0 || runtime.aramSwapAttempted[target] {
-		return ""
-	}
-	runtime.aramSwapAttempted[target] = true
-	actionCtx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
-	err := client.SwapBenchChampion(actionCtx, target)
-	cancel()
-	if err != nil {
-		return "League rejected the preferred ARAM bench swap. RiftOps will not retry it."
-	}
-	runtime.aramRequested = target
-	return fmt.Sprintf("Swapping to preferred ARAM champion %d. Rerolls remain manual.", target)
-}
-
-type pickOrderSwap struct {
-	ID              int    `json:"id"`
-	CellID          int    `json:"cellId"`
-	TargetCellID    int    `json:"targetCellId"`
-	OtherCellID     int    `json:"otherCellId"`
-	RequesterCellID int    `json:"requesterCellId"`
-	State           string `json:"state"`
-}
-
-func (runtime *draftRuntime) maybeRequestPickOrderSwap(ctx context.Context, client Client, session champSession, targetSetting string) {
-	key := champSessionKey(session) + ":" + targetSetting
-	if runtime.pickOrderHandledKey == key {
-		return
-	}
-	members := append([]champMember(nil), session.MyTeam...)
-	sort.Slice(members, func(i, j int) bool { return members[i].PickTurn < members[j].PickTurn })
-	targetCell := -1
-	if targetSetting == "latest" {
-		for _, member := range members {
-			if member.CellID != session.LocalPlayerCellID && member.PickTurn >= 0 {
-				targetCell = member.CellID
-			}
-		}
-	} else if strings.HasPrefix(targetSetting, "pick-") {
-		turn, _ := strconv.Atoi(strings.TrimPrefix(targetSetting, "pick-"))
-		for _, member := range members {
-			if member.CellID != session.LocalPlayerCellID && member.PickTurn == turn {
-				targetCell = member.CellID
-				break
-			}
-		}
-	}
-	if targetCell < 0 {
-		runtime.pickOrderHandledKey = key
-		return
-	}
-	requestCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-	body, err := client.FetchChampSelectPickOrderSwaps(requestCtx)
-	cancel()
-	if err != nil {
-		return
-	}
-	var swaps []pickOrderSwap
-	if json.Unmarshal(body, &swaps) != nil {
-		return
-	}
-	for _, swap := range swaps {
-		state := strings.ToUpper(swap.State)
-		if strings.Contains(state, "DECLIN") || strings.Contains(state, "CANCEL") || strings.Contains(state, "ACCEPT") {
-			continue
-		}
-		other := swap.TargetCellID
-		if other == 0 {
-			other = swap.OtherCellID
-		}
-		if other == 0 && swap.CellID != session.LocalPlayerCellID {
-			other = swap.CellID
-		}
-		if other != targetCell {
-			continue
-		}
-		actionCtx, actionCancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-		err = client.UpdateChampSelectSwap(actionCtx, "pick-order", "request", swap.ID)
-		actionCancel()
-		if err == nil {
-			runtime.pickOrderHandledKey = key
-		}
-		return
-	}
-}
-
-func titleAction(actionType string) string {
-	if actionType == "ban" {
-		return "Ban"
-	}
-	return "Pick"
+	return false
 }

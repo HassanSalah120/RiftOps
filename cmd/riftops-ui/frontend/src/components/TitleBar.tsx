@@ -9,17 +9,20 @@ declare global {
     riftopsStartWindowDrag?: () => void;
     riftopsStartWindowResize?: (edge: string) => void;
     riftopsIsWindowMaximized?: () => boolean | Promise<boolean>;
+    riftopsOpenExternal?: (url: string) => void | Promise<void>;
   }
 }
 
 interface TitleBarProps {
   remoteClient?: boolean;
+  platform?: string;
   phase?: string;
   isLive?: boolean;
 }
 
-export default function TitleBar({ remoteClient = false, phase = 'idle', isLive = false }: TitleBarProps) {
+export default function TitleBar({ remoteClient = false, platform = '', phase = 'idle', isLive = false }: TitleBarProps) {
   const [isMaximized, setIsMaximized] = useState(false);
+  const isMacOS = platform === 'darwin' || (!platform && typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent) && typeof window.riftopsMinimizeWindow !== 'function');
 
   // Poll or check window maximized state
   const checkMaximized = useCallback(async () => {
@@ -91,8 +94,8 @@ export default function TitleBar({ remoteClient = false, phase = 'idle', isLive 
     }
   };
 
-  // If accessed remotely (e.g. from phone), do not render desktop title bar
-  if (remoteClient) {
+  // If accessed remotely (e.g. from phone) or on macOS (native titlebar), do not render Windows title bar
+  if (remoteClient || isMacOS) {
     return null;
   }
 

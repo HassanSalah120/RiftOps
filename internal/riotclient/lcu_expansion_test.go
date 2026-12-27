@@ -80,3 +80,39 @@ func TestExpansionChatMutesDecodeMapAndStripSensitiveShape(t *testing.T) {
 		t.Fatalf("mutes = %+v, err = %v", mutes, err)
 	}
 }
+
+func TestFetchMissionsAcceptsEpochTimestamps(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/lol-missions/v1/missions":
+			_, _ = w.Write([]byte(`[{"id":"m1","title":"","missionLineText":"Play games","status":"PENDING","startTime":1700000000000,"endTime":1700003600000}]`))
+		case "/lol-missions/v1/series":
+			_, _ = w.Write([]byte(`[{"id":"s1","title":"Season","status":"ACTIVE","startDate":1700000000000,"endDate":1700086400000,"tags":["event"]}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	previousClient := httpClient
+	httpClient = server.Client()
+	defer func() { httpClient = previousClient }()
+
+	missions, series, err := testLockfile(server.URL).FetchMissions(context.Background())
+	if err != nil {
+		t.Fatalf("FetchMissions: %v", err)
+	}
+	if len(missions) != 1 || missions[0].Status != "PENDING" || missions[0].MissionLineText != "Play games" {
+		t.Fatalf("missions = %+v", missions)
+	}
+	end, ok := missions[0].EndTime.Int64()
+	if !ok || end != 1700003600000 {
+		t.Fatalf("endTime = %d, ok = %v", end, ok)
+	}
+	if len(series) != 1 || series[0].Status != "ACTIVE" {
+		t.Fatalf("series = %+v", series)
+	}
+	start, ok := series[0].StartDate.Int64()
+	if !ok || start != 1700000000000 {
+		t.Fatalf("startDate = %d, ok = %v", start, ok)
+	}
+}

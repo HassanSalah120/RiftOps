@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePolling } from '../hooks/usePolling';
 import {
   ChevronDown,
-  CircleUserRound,
   Layers,
   Loader2,
   RefreshCw,
   Zap,
 } from 'lucide-react';
 import {
-  ddProfileIcon,
   fetchConnectedLeagueAccount,
   fetchDDragonVersion,
   fetchLaunchProfiles,
@@ -20,10 +19,12 @@ import {
   type LCUProfile,
   type ProfileSessionStatus,
 } from '../api';
-import { useLCUConnection } from './lcuConnectionContext';
-import { accountRankLabel, normalizeRegionLabel } from '../utils/accountRank';
+import { useLCUConnection } from '../context/lcuConnectionContext';
+import { accountRankLabel, normalizeRegionLabel } from '../lib/accountRank';
 import ConfirmModal from './ConfirmModal';
+import { ProfileAvatar } from './DesignPrimitives';
 import type { ConfirmAction } from '../types';
+import { errorMessage } from '../lib/errors';
 
 interface AccountSummaryProps {
   activeProfileId?: string;
@@ -119,13 +120,11 @@ export default function AccountSummary({
     }
   }, [connected, pageVisible, version]);
 
+  const pollInterval = performanceMode === 'fast' ? 15_000 : performanceMode === 'quiet' ? 60_000 : 30_000;
   useEffect(() => {
     void loadData();
-    if (!pageVisible) return undefined;
-    const interval = performanceMode === 'fast' ? 15_000 : performanceMode === 'quiet' ? 60_000 : 30_000;
-    const timer = window.setInterval(() => void loadData(), interval);
-    return () => window.clearInterval(timer);
-  }, [loadData, pageVisible, performanceMode]);
+  }, [loadData]);
+  usePolling(loadData, pollInterval, pageVisible);
 
   // Find active profile record
   const activeProfile = useMemo(() => {
@@ -184,8 +183,8 @@ export default function AccountSummary({
         `Active session restored for ${res.profile.name}. Ready to launch.`,
         'success'
       );
-    } catch (err: any) {
-      showToast?.('Switch Failed', err?.message || 'Could not restore account session', 'error');
+    } catch (err) {
+      showToast?.('Switch Failed', errorMessage(err, 'Could not restore account session'), 'error');
     } finally {
       switchLock.current = false;
       setSwitchingId(null);
@@ -228,14 +227,14 @@ export default function AccountSummary({
 
       <section
         ref={dropdownRef}
-        className="summoner-card-home relative bg-gradient-to-br from-[#030c18]/95 via-[#081b28]/90 to-[#040e1b]/95 border border-[#c8aa6e]/30 hover:border-[#c8aa6e]/50 rounded-2xl p-4 shadow-[0_12px_32px_rgba(0,0,0,0.45)] backdrop-blur-md transition-all duration-200"
+        className="summoner-card-home ro-glass-panel relative p-4 transition-all duration-200"
         aria-label="Current League Summoner & Quick Switcher"
       >
         {/* Top Eyebrow / Status Row */}
         <div className="flex items-center justify-between pb-3 border-b border-white/[0.08] text-xs">
           <div className="flex items-center gap-2">
-            <span className="font-black text-[#c8aa6e] tracking-widest uppercase text-[10px]">CURRENT SUMMONER</span>
-            <span className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.1] text-[10px] font-bold text-[#aebbc1] uppercase tracking-wider">
+            <span className="font-bold text-cyan-300 tracking-widest uppercase text-[10px]">CURRENT SUMMONER</span>
+            <span className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.1] text-[10px] font-bold text-slate-300 uppercase tracking-wider">
               {activeRegion}
             </span>
           </div>
@@ -243,18 +242,18 @@ export default function AccountSummary({
           <div className="flex items-center gap-2">
             <span
               className={`w-2 h-2 rounded-full ${
-                connected ? 'bg-[#0ac8b9] shadow-[0_0_8px_#0ac8b9]' : 'bg-[#69777f]'
+                connected ? 'bg-emerald-400' : 'bg-slate-500'
               }`}
               title={connected ? 'League Client connected' : 'Local account save'}
             />
-            <span className="text-[11px] font-medium text-[#8f9ca3]">
+            <span className="text-[11px] font-medium text-slate-400">
               {connected ? 'Connected' : 'Selected'}
             </span>
             <button
               type="button"
               onClick={() => void loadData()}
               disabled={loading}
-              className="p-1 rounded-lg text-[#8f9ca3] hover:text-[#f0e6d2] hover:bg-white/[0.05] transition cursor-pointer"
+              className="p-1 rounded-lg text-slate-400 hover:text-slate-50 hover:bg-white/[0.05] transition cursor-pointer"
               aria-label="Refresh summoner info"
               title="Refresh summoner info"
             >
@@ -267,28 +266,24 @@ export default function AccountSummary({
         <div className="flex items-center justify-between gap-4 py-3.5">
           {/* Avatar & Identity */}
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="relative w-12 h-12 rounded-xl bg-[#0b1928] border border-[#c8aa6e]/40 p-0.5 shrink-0 overflow-hidden shadow-[0_4px_12px_rgba(0,0,0,0.5)]">
-              {summoner && version ? (
-                <img
-                  src={ddProfileIcon(version, summoner.profileIconId)}
-                  alt=""
-                  className="w-full h-full object-cover rounded-[10px]"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-[#c8aa6e]">
-                  <CircleUserRound className="w-6 h-6" />
-                </div>
-              )}
+            <div className="relative w-12 h-12 rounded-xl bg-[#0b0d18] border border-white/15 p-0.5 shrink-0 overflow-hidden">
+              <ProfileAvatar
+                iconId={summoner?.profileIconId ?? connectedAccount?.profileIconId ?? activeProfile?.rank?.profileIconId}
+                version={version}
+                size={48}
+                className="w-full h-full object-cover rounded-[10px]"
+                loading="eager"
+              />
             </div>
 
             <div className="min-w-0 flex flex-col">
-              <strong className="text-sm font-bold text-[#f0e6d2] truncate tracking-wide">
+              <strong className="text-sm font-bold text-slate-50 truncate tracking-tight">
                 {riotID}
               </strong>
               <div className="flex items-center gap-2 mt-0.5">
-                <span className="text-xs text-[#8f9ca3] truncate">{level}</span>
+                <span className="text-xs text-slate-400 truncate">{level}</span>
                 <span className="w-1 h-1 rounded-full bg-white/20" />
-                <span className="text-[10px] font-semibold text-[#0ac8b9] uppercase tracking-wider">
+                <span className="text-[10px] font-semibold text-cyan-300 uppercase tracking-wider">
                   Selected account
                 </span>
               </div>
@@ -308,8 +303,8 @@ export default function AccountSummary({
               />
             </div>
             <div className="flex flex-col text-right">
-              <span className="text-[10px] font-bold text-[#8f7b52] tracking-wider uppercase">SOLO / FLEX</span>
-              <strong className="text-xs font-bold text-[#dfc477] whitespace-nowrap">
+              <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase">SOLO / FLEX</span>
+              <strong className="text-xs font-bold text-slate-100 whitespace-nowrap">
                 {profile ? rankLabel(profile) : activeProfile?.rank?.solo ? accountRankLabel(activeProfile.rank.solo) : 'Unranked'}
               </strong>
             </div>
@@ -321,20 +316,20 @@ export default function AccountSummary({
           <button
             type="button"
             onClick={() => setDropdownOpen((prev) => !prev)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-[#c8aa6e]/15 border border-white/[0.1] hover:border-[#c8aa6e]/50 text-xs font-bold text-[#f0e6d2] transition cursor-pointer"
+            className="ro-btn-secondary px-3 py-1.5 text-xs font-semibold text-slate-100 cursor-pointer"
             aria-expanded={dropdownOpen}
             aria-haspopup="true"
           >
-            <Zap className="w-3.5 h-3.5 text-[#c8aa6e]" />
+            <Zap className="w-3.5 h-3.5 text-cyan-300" />
             <span>Switch account</span>
-            <ChevronDown className={`w-3.5 h-3.5 text-[#8f9ca3] transition-transform duration-200 ${dropdownOpen ? 'rotate-180' : ''}`} />
+            <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${dropdownOpen ? 'rotate-180' : ''}`} />
           </button>
 
           {onOpenAccountsHub && (
             <button
               type="button"
               onClick={onOpenAccountsHub}
-              className="flex items-center gap-1 text-xs font-bold text-[#c8aa6e] hover:text-[#f0e6d2] px-2 py-1 rounded-lg hover:bg-white/[0.05] transition cursor-pointer"
+              className="flex items-center gap-1 text-xs font-semibold text-cyan-300 hover:text-cyan-200 px-2 py-1 rounded-lg hover:bg-white/[0.05] transition cursor-pointer"
             >
               <span>Manage accounts</span>
               <span className="text-sm leading-none">&rarr;</span>
@@ -346,19 +341,19 @@ export default function AccountSummary({
            QUICK SWITCH DROPDOWN POPOVER
            ═══════════════════════════════════════════════ */}
         {dropdownOpen && (
-          <div className="absolute top-[calc(100%+8px)] left-0 right-0 z-50 bg-[#061321]/95 border border-[#c8aa6e]/40 rounded-2xl p-3 shadow-[0_16px_40px_rgba(0,0,0,0.85)] backdrop-blur-xl animate-fadeIn">
+          <div className="ro-glass-overlay absolute top-[calc(100%+8px)] left-0 right-0 z-50 rounded-2xl p-3 animate-fadeIn">
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/[0.08]">
-              <span className="text-[10px] font-black text-[#c8aa6e] tracking-widest uppercase">
+              <span className="text-[10px] font-black text-cyan-300 tracking-widest uppercase">
                 QUICK ACCOUNT SWITCH
               </span>
-              <span className="text-[10px] text-[#8f9ca3]">
+              <span className="text-[10px] text-slate-400">
                 {profiles.length} total account{profiles.length === 1 ? '' : 's'}
               </span>
             </div>
 
             {otherAccounts.length === 0 ? (
               <div className="py-4 text-center">
-                <p className="text-xs text-[#8f9ca3]">No other saved accounts found.</p>
+                <p className="text-xs text-slate-400">No other saved accounts found.</p>
                 {onOpenAccountsHub && (
                   <button
                     type="button"
@@ -366,14 +361,14 @@ export default function AccountSummary({
                       setDropdownOpen(false);
                       onOpenAccountsHub();
                     }}
-                    className="mt-2 text-xs font-bold text-[#c8aa6e] hover:underline cursor-pointer"
+                    className="mt-2 text-xs font-bold text-cyan-300 hover:underline cursor-pointer"
                   >
                     + Add an account in Accounts Hub
                   </button>
                 )}
               </div>
             ) : (
-              <div className="flex flex-col gap-1.5 max-h-60 overflow-y-auto pr-1">
+              <div className="flex flex-col divide-y divide-white/[0.06] max-h-60 overflow-y-auto pr-1">
                 {otherAccounts.map((p) => {
                   const tier = (p.rank?.solo?.tier || 'unranked').toLowerCase();
                   const isSwitching = switchingId === p.id;
@@ -383,29 +378,48 @@ export default function AccountSummary({
                   return (
                     <div
                       key={p.id}
-                      className="flex items-center justify-between gap-3 p-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.05] hover:border-[#c8aa6e]/30 transition group"
+                      className="flex items-center justify-between gap-3 py-2 px-1.5 rounded-lg hover:bg-white/[0.04] transition group"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-8 h-8 flex items-center justify-center shrink-0">
-                          <img
-                            src={`/league/ranks/${tier}.png`}
-                            alt=""
-                            className="max-h-full max-w-full object-contain"
-                            onError={(e) => {
-                              e.currentTarget.src = '/league/ranks/unranked.png';
-                            }}
-                          />
+                        <div className="w-8 h-8 rounded-lg overflow-hidden flex items-center justify-center shrink-0">
+                          {p.rank?.profileIconId !== undefined && p.rank.profileIconId >= 0 ? (
+                            <ProfileAvatar
+                              iconId={p.rank.profileIconId}
+                              version={version}
+                              size={32}
+                              className="w-full h-full object-cover rounded-lg"
+                              fallback={
+                                <img
+                                  src={`/league/ranks/${tier}.png`}
+                                  alt=""
+                                  className="max-h-full max-w-full object-contain"
+                                  onError={(e) => {
+                                    e.currentTarget.src = '/league/ranks/unranked.png';
+                                  }}
+                                />
+                              }
+                            />
+                          ) : (
+                            <img
+                              src={`/league/ranks/${tier}.png`}
+                              alt=""
+                              className="max-h-full max-w-full object-contain"
+                              onError={(e) => {
+                                e.currentTarget.src = '/league/ranks/unranked.png';
+                              }}
+                            />
+                          )}
                         </div>
                         <div className="min-w-0 flex flex-col">
                           <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-bold text-[#f0e6d2] truncate">
+                            <span className="text-xs font-bold text-slate-50 truncate">
                               {streamerMode ? 'Saved Account' : p.name}
                             </span>
-                            <span className="px-1.5 py-0.2 rounded bg-white/[0.06] text-[9px] font-bold text-[#8f9ca3]">
+                            <span className="px-1.5 py-0.2 rounded bg-white/[0.06] text-[9px] font-bold text-slate-400">
                               {normalizeRegionLabel(p.region)}
                             </span>
                           </div>
-                          <span className="text-[10px] text-[#dfc477] font-medium truncate">
+                          <span className="text-[10px] text-slate-400 font-medium truncate">
                             {rankText}
                           </span>
                         </div>
@@ -415,7 +429,7 @@ export default function AccountSummary({
                         type="button"
                         onClick={() => handleRequestSwitch(p)}
                         disabled={switchingId !== null}
-                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#c8aa6e]/20 hover:bg-[#c8aa6e] text-[#c8aa6e] hover:text-[#010a13] border border-[#c8aa6e]/40 hover:border-[#c8aa6e] text-xs font-bold transition cursor-pointer shrink-0 disabled:opacity-50"
+                        className="ro-btn-primary px-3 py-1.5 text-xs cursor-pointer shrink-0 disabled:opacity-50"
                         title={status?.saved ? 'Restore saved session' : 'Sign into Riot Client'}
                       >
                         {isSwitching ? (
@@ -440,7 +454,7 @@ export default function AccountSummary({
                     setDropdownOpen(false);
                     onOpenAccountsHub();
                   }}
-                  className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] text-xs font-bold text-[#c8aa6e] transition cursor-pointer"
+                  className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-xs font-semibold text-cyan-300 transition cursor-pointer"
                 >
                   <Layers className="w-3.5 h-3.5" />
                   <span>All Accounts & Management Hub &rarr;</span>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { usePolling } from '../hooks/usePolling';
 import { CircleUserRound, Info, Loader2, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, X, Zap } from 'lucide-react';
 import {
   captureSavedLogin,
@@ -13,9 +14,12 @@ import {
   type ProfileSessionStatus,
 } from '../api';
 import ConfirmModal from './ConfirmModal';
+import GlassSelect from './GlassSelect';
 import type { ConfirmAction } from '../types';
-import { useLCUConnection } from './lcuConnectionContext';
-import { accountRankLabel } from '../utils/accountRank';
+import { useLCUConnection } from '../context/lcuConnectionContext';
+import { accountRankLabel } from '../lib/accountRank';
+import { errorCode, errorMessage } from '../lib/errors';
+import { DisabledHint, SkeletonRowList, StateBanner, StatePanel } from './StatePrimitives';
 
 type Toast = (title: string, message: string, type?: 'info' | 'success' | 'error') => void;
 
@@ -97,8 +101,8 @@ export default function LaunchProfilesPanel({
       setProfiles(nextProfiles);
       setStatuses(nextStatuses);
       setConnected(nextConnected);
-    } catch (cause: any) {
-      setError(cause?.message || 'Launch profiles could not be loaded.');
+    } catch (cause) {
+      setError(errorMessage(cause, 'Launch profiles could not be loaded.'));
     } finally {
       setLoading(false);
     }
@@ -106,24 +110,19 @@ export default function LaunchProfilesPanel({
 
   useEffect(() => { void load(); }, [load]);
 
-  useEffect(() => {
+  const refreshRanks = useCallback(async () => {
     if (!leagueConnected || !pageVisible) return;
-    let cancelled = false;
-    let fetching = false;
-    const refreshRanks = async () => {
-      if (fetching) return;
-      fetching = true;
-      try {
-        const next = await fetchLaunchProfiles();
-        if (!cancelled) setProfiles(next);
-      } catch { /* Keep the last checked ranks during a disconnect. */ }
-      finally { fetching = false; }
-    };
+    try {
+      setProfiles(await fetchLaunchProfiles());
+    } catch { /* Keep the last checked ranks during a disconnect. */ }
+  }, [leagueConnected, pageVisible]);
+
+  useEffect(() => {
     void refreshRanks();
-    const interval = performanceMode === 'fast' ? 20_000 : performanceMode === 'quiet' ? 90_000 : 45_000;
-    const timer = window.setInterval(() => void refreshRanks(), interval);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [leagueConnected, pageVisible, performanceMode]);
+  }, [refreshRanks]);
+
+  const ranksPollMs = performanceMode === 'fast' ? 20_000 : performanceMode === 'quiet' ? 90_000 : 45_000;
+  usePolling(refreshRanks, ranksPollMs, leagueConnected && pageVisible);
 
   const activeProfile = profiles.find((profile) => profile.id === activeProfileId) || profiles[0];
   const activeProfileRiotId = activeProfile ? profileGameRiotId(activeProfile) : '';
@@ -164,9 +163,9 @@ export default function LaunchProfilesPanel({
       } else {
         showToast('Sign-in needed', `${profileLabel} has no verified saved login. Sign in to Riot, then save it.`, 'info');
       }
-    } catch (cause: any) {
-      setError(cause?.message || 'RiftOps could not switch Riot profiles.');
-      showToast('Account switch failed', cause?.message || 'RiftOps could not switch Riot profiles.', 'error');
+    } catch (cause) {
+      setError(errorMessage(cause, 'RiftOps could not switch Riot profiles.'));
+      showToast('Account switch failed', errorMessage(cause, 'RiftOps could not switch Riot profiles.'), 'error');
     } finally {
       accountActionLock.current = false;
       setBusy('');
@@ -184,8 +183,8 @@ export default function LaunchProfilesPanel({
       await load();
       if (closeClient) await onRefreshSnapshot().catch(() => undefined);
       showToast('Riot login saved', `${streamerMode ? 'This profile' : activeProfile.name} is bound to the signed-in Riot account. Riot may still require sign-in later.`, 'success');
-    } catch (cause: any) {
-      if (cause?.code === 'login-not-persisted') {
+    } catch (cause) {
+      if (errorCode(cause) === 'login-not-persisted') {
         setConfirmation({
           open: true,
           title: "'Stay signed in' Required",
@@ -196,8 +195,8 @@ export default function LaunchProfilesPanel({
         });
         return;
       }
-      setError(cause?.message || 'The current Riot login could not be saved.');
-      showToast('Could not save Riot session', cause?.message || 'Keep Riot Client open and signed in, then try again.', 'error');
+      setError(errorMessage(cause, 'The current Riot login could not be saved.'));
+      showToast('Could not save Riot session', errorMessage(cause, 'Keep Riot Client open and signed in, then try again.'), 'error');
     } finally {
       accountActionLock.current = false;
       setBusy('');
@@ -229,8 +228,8 @@ export default function LaunchProfilesPanel({
       await saveLaunchProfile({ ...profile, region: connected.region });
       await load();
       showToast('Server updated', `${streamerMode ? 'This profile' : profile.name} now uses the server reported by League.`, 'success');
-    } catch (cause: any) {
-      setError(cause?.message || 'Could not update the profile server.');
+    } catch (cause) {
+      setError(errorMessage(cause, 'Could not update the profile server.'));
     } finally {
       setBusy('');
     }
@@ -271,8 +270,8 @@ export default function LaunchProfilesPanel({
       showToast(editingProfile ? 'Profile updated' : 'Profile added', editingProfile
         ? `${streamerMode ? 'This profile' : name} was updated. Its saved login is verified separately from the sign-in username.`
         : `${streamerMode ? 'The new profile' : name} is now selected. Sign in to that account, then save the current login.`, 'success');
-    } catch (cause: any) {
-      showToast(editingProfile ? 'Profile could not be updated' : 'Profile could not be added', cause?.message || 'Check the profile details and try again.', 'error');
+    } catch (cause) {
+      showToast(editingProfile ? 'Profile could not be updated' : 'Profile could not be added', errorMessage(cause, 'Check the profile details and try again.'), 'error');
     } finally {
       setBusy('');
     }
@@ -286,8 +285,8 @@ export default function LaunchProfilesPanel({
       await load();
       await onRefreshSnapshot().catch(() => undefined);
       showToast('Profile deleted', `${streamerMode ? 'The profile' : profile.name} and its saved session were removed.`, 'success');
-    } catch (cause: any) {
-      showToast('Profile could not be deleted', cause?.message || 'The profile is still in use.', 'error');
+    } catch (cause) {
+      showToast('Profile could not be deleted', errorMessage(cause, 'The profile is still in use.'), 'error');
     } finally {
       setBusy('');
     }
@@ -332,10 +331,37 @@ export default function LaunchProfilesPanel({
           {activeRiotIdMismatch && <span className="account-switcher__identity-warning">{activeProfileRiotId ? 'Connected Riot ID differs from this profile. Check the account before saving.' : 'Edit this profile and use the connected Riot ID before saving its login.'}</span>}
         </div>
         {activeProfile && (
-          <button type="button" className="btn-primary account-switcher__save-login" onClick={() => void saveCurrentSession()} disabled={busy !== '' || loading || activeRegionMismatch || activeRiotIdMismatch} title={activeRegionMismatch ? 'Update this profile to the server League reports before saving its login' : undefined}>
-            {busy === 'capture' ? <Loader2 className="animate-spin" aria-hidden="true" /> : <ShieldCheck aria-hidden="true" />}
-            Save current login
-          </button>
+          <div className="flex flex-col items-end gap-1">
+            <button
+              type="button"
+              className="btn-primary account-switcher__save-login"
+              onClick={() => void saveCurrentSession()}
+              disabled={busy !== '' || loading || !connected?.available || activeRegionMismatch || activeRiotIdMismatch}
+              title={
+                !connected?.available
+                  ? 'Connect League Client before saving login credentials'
+                  : activeRegionMismatch
+                    ? 'Update this profile to the server League reports before saving its login'
+                    : activeRiotIdMismatch
+                      ? 'Update this profile Riot ID to match the connected account'
+                      : undefined
+              }
+            >
+              {busy === 'capture' ? <Loader2 className="animate-spin" aria-hidden="true" /> : <ShieldCheck aria-hidden="true" />}
+              Save current login
+            </button>
+            {(!connected?.available || activeRegionMismatch || activeRiotIdMismatch) && (
+              <DisabledHint
+                reason={
+                  !connected?.available
+                    ? 'Connect League Client to save login'
+                    : activeRegionMismatch
+                      ? 'Profile region differs from League server'
+                      : 'Riot ID mismatch'
+                }
+              />
+            )}
+          </div>
         )}
       </div>
 
@@ -344,7 +370,16 @@ export default function LaunchProfilesPanel({
         <span><strong>1-Click Switching Requirement:</strong> Check the <strong>"Stay signed in"</strong> checkbox when signing into Riot Client so your session can be saved.</span>
       </div>
 
-      {error && <p className="account-switcher__error" role="alert">{error}</p>}
+      {error && (
+        <StateBanner
+          kind="error"
+          compact
+          message={error}
+          actionLabel="Retry"
+          actionDisabled={loading}
+          onAction={() => void load()}
+        />
+      )}
 
       {adding && (
         <form className="account-switcher__editor" onSubmit={(event) => { event.preventDefault(); void saveProfile(); }}>
@@ -364,17 +399,52 @@ export default function LaunchProfilesPanel({
             <label>Profile name<input value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Main account" maxLength={48} required autoFocus /></label>
             <label>Sign-in username<input value={draft.loginUsername} onChange={(event) => setDraft((current) => ({ ...current, loginUsername: event.target.value }))} placeholder="Username or email" maxLength={80} type={streamerMode ? 'password' : 'text'} autoComplete="username" /></label>
             <label>Riot ID<input value={draft.riotId} onChange={(event) => setDraft((current) => ({ ...current, riotId: event.target.value }))} placeholder="Name#Tag" maxLength={80} type={streamerMode ? 'password' : 'text'} autoComplete="off" required /><small>In-game name and tag. Use the connected Riot ID to verify this account.</small></label>
-            <label>League server<select value={draft.region} onChange={(event) => setDraft((current) => ({ ...current, region: event.target.value }))} required>
-              <option value="" disabled>Choose a server</option>
-              {draft.region && !REGIONS.some((group) => group.options.some(([value]) => value === draft.region)) && <option value={draft.region}>{draft.region} · previously saved</option>}
-              {REGIONS.map((group) => <optgroup key={group.group} label={group.group}>{group.options.map(([value, label]) => <option key={value} value={value}>{label} · {value}</option>)}</optgroup>)}
-            </select></label>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-semibold text-[#c4cfce]">League server</span>
+              <GlassSelect
+                variant="field"
+                layout="grid"
+                columns={2}
+                menuTitle="Select League server"
+                minMenuWidth={360}
+                value={draft.region}
+                onChange={(val) => setDraft((current) => ({ ...current, region: val }))}
+                ariaLabel="League server"
+                placeholder="Choose a server"
+                options={[
+                  ...(draft.region && !REGIONS.some((group) => group.options.some(([value]) => value === draft.region))
+                    ? [{ value: draft.region, label: `${draft.region} · previously saved` }]
+                    : []),
+                  ...REGIONS.flatMap((group) =>
+                    group.options.map(([value, label]) => ({
+                      value,
+                      label,
+                      badge: value,
+                      group: group.group,
+                      accentColor: '#22d3ee',
+                    })),
+                  ),
+                ]}
+              />
+            </div>
           </div>
           <details className="account-switcher__advanced">
             <summary>Language and account label</summary>
             <div className="account-switcher__fields">
               <label>Account label<input value={draft.accountLabel} onChange={(event) => setDraft((current) => ({ ...current, accountLabel: event.target.value }))} placeholder="Optional note" maxLength={80} /></label>
-              <label>League language<select value={draft.leagueLocale} onChange={(event) => setDraft((current) => ({ ...current, leagueLocale: event.target.value }))}><option value="auto">System default</option>{LOCALES.filter((locale) => locale !== 'auto').map((locale) => <option key={locale} value={locale}>{locale}</option>)}</select></label>
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-semibold text-[#c4cfce]">League language</span>
+                <GlassSelect
+                  variant="field"
+                  value={draft.leagueLocale}
+                  onChange={(val) => setDraft((current) => ({ ...current, leagueLocale: val }))}
+                  ariaLabel="League language"
+                  options={[
+                    { value: 'auto', label: 'System default' },
+                    ...LOCALES.filter((locale) => locale !== 'auto').map((locale) => ({ value: locale, label: locale })),
+                  ]}
+                />
+              </div>
             </div>
           </details>
           <div className="account-switcher__editor-actions">
@@ -393,6 +463,22 @@ export default function LaunchProfilesPanel({
         </form>
       )}
 
+      {loading && profiles.length === 0 ? (
+        <SkeletonRowList count={3} />
+      ) : profiles.length === 0 ? (
+        <StatePanel
+          compact
+          kind="empty"
+          icon={CircleUserRound}
+          title="No saved profiles yet"
+          description="Add a League profile to save credentials and switch between accounts in one click."
+          action={
+            <button type="button" className="btn-primary text-xs" onClick={openNewProfileEditor}>
+              <Plus aria-hidden="true" /> Add account
+            </button>
+          }
+        />
+      ) : (
       <div className="account-switcher__list">
         {profiles.map((profile, index) => {
           const active = profile.id === activeProfileId;
@@ -447,6 +533,7 @@ export default function LaunchProfilesPanel({
           );
         })}
       </div>
+      )}
       <p className="account-switcher__footnote">Enable Stay signed in before saving. For fewer MFA prompts, also check Riot’s separate Remember this app for 30 days option. RiftOps preserves verified saved logins when Riot closes and keeps this account’s valid device trust during re-login. The local save’s 30-day retention does not extend Riot’s authentication or device-trust expiry.</p>
     </section></>
   );

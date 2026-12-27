@@ -10,18 +10,18 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
-	"github.com/jchv/go-webview2"
 	"golang.org/x/sys/windows"
 )
 
 var (
-	webviewWindow  webview2.WebView
+	webviewHost    *desktopHost
 	webviewMu      sync.RWMutex
 	webviewOpening bool
+	webviewHWND    atomic.Uintptr
 )
 
 // initializeCOM prepares the dedicated WebView goroutine as a single-threaded
@@ -34,357 +34,210 @@ func initializeCOM() (func(), error) {
 	if int32(result) < 0 {
 		return func() {}, fmt.Errorf("CoInitializeEx failed: HRESULT 0x%08x", uint32(result))
 	}
-	return func() { coUninitialize.Call() }, nil
+	return func() { _, _, _ = coUninitialize.Call() }, nil
 }
 
-func setWebViewState(window webview2.WebView, opening bool) {
+func setHostState(host *desktopHost, opening bool) {
 	webviewMu.Lock()
-	webviewWindow = window
+	webviewHost = host
 	webviewOpening = opening
 	webviewMu.Unlock()
 }
 
-func currentWebView() (webview2.WebView, bool) {
+func currentHost() (*desktopHost, bool) {
 	webviewMu.RLock()
-	window, opening := webviewWindow, webviewOpening
+	host, opening := webviewHost, webviewOpening
 	webviewMu.RUnlock()
-	return window, opening
+	return host, opening
 }
 
-// setFramelessWindow removes the native Windows title bar while keeping
-// window resizing borders, minimize/maximize animations, and Windows 11 DWM shadow.
-func setFramelessWindow(hwnd uintptr) {
-	const (
-		GWL_STYLE         = 0xFFFFFFF0 // -16
-		WS_CAPTION        = 0x00C00000
-		WS_THICKFRAME     = 0x00040000
-		WS_MINIMIZEBOX    = 0x00020000
-		WS_MAXIMIZEBOX    = 0x00010000
-		WM_NCCALCSIZE     = 0x0083
-		WM_NCHITTEST      = 0x0084
-		HTCLIENT          = 1
-		HTLEFT            = 10
-		HTRIGHT           = 11
-		HTTOP             = 12
-		HTTOPLEFT         = 13
-		HTTOPRIGHT        = 14
-		HTBOTTOM          = 15
-		HTBOTTOMLEFT      = 16
-		HTBOTTOMRIGHT     = 17
-		SM_CXSIZEFRAME    = 32
-		SM_CYSIZEFRAME    = 33
-		SM_CXPADDEDBORDER = 92
-		SWP_FRAMECHANGED  = 0x0020
-		SWP_NOMOVE        = 0x0002
-		SWP_NOSIZE        = 0x0001
-		SWP_NOZORDER      = 0x0004
-	)
-
-	user32 := windows.NewLazySystemDLL("user32.dll")
-	getWindowLong := user32.NewProc("GetWindowLongW")
-	setWindowLong := user32.NewProc("SetWindowLongW")
-	getWindowLongPtr := user32.NewProc("GetWindowLongPtrW")
-	setWindowLongPtr := user32.NewProc("SetWindowLongPtrW")
-	setWindowPos := user32.NewProc("SetWindowPos")
-	callWindowProc := user32.NewProc("CallWindowProcW")
-	getWindowRect := user32.NewProc("GetWindowRect")
-	getSystemMetrics := user32.NewProc("GetSystemMetrics")
-	isZoomed := user32.NewProc("IsZoomed")
-	wndProcIndex := ^uint(3) // GWLP_WNDPROC (-4), represented without a uintptr overflow.
-
-	style, _, _ := getWindowLong.Call(hwnd, uintptr(GWL_STYLE))
-	newStyle := (style &^ WS_CAPTION) | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
-	setWindowLong.Call(hwnd, uintptr(GWL_STYLE), newStyle)
-
-	// WS_THICKFRAME is needed for native edge resizing, but Windows otherwise
-	// reserves a 7px non-client band around a captionless window. Intercept
-	// WM_NCCALCSIZE so the WebView client fills the outer window while all
-	// other messages continue through WebView2's original window procedure.
-	// This keeps resizing and the DWM shadow without exposing a black inset.
-	previousProc, _, _ := getWindowLongPtr.Call(hwnd, uintptr(wndProcIndex))
-	if previousProc != 0 {
-		fullClientProc := syscall.NewCallback(func(window, message, wParam, lParam uintptr) uintptr {
-			if message == WM_NCCALCSIZE && wParam != 0 {
-				return 0
-			}
-			if message == WM_NCHITTEST {
-				zoomed, _, _ := isZoomed.Call(window)
-				if zoomed != 0 {
-					result, _, _ := callWindowProc.Call(previousProc, window, message, wParam, lParam)
-					return result
-				}
-				// Returning a resize hit target here restores the native edge
-				// affordance lost when the client area is extended over the
-				// non-client frame. The title bar remains client content so its
-				// JavaScript drag handler can issue HTCAPTION on mouse down.
-				type rect struct{ left, top, right, bottom int32 }
-				var bounds rect
-				if ok, _, _ := getWindowRect.Call(window, uintptr(unsafe.Pointer(&bounds))); ok != 0 {
-					x := int(int16(lParam & 0xffff))
-					y := int(int16((lParam >> 16) & 0xffff))
-					metricX, _, _ := getSystemMetrics.Call(SM_CXSIZEFRAME)
-					metricY, _, _ := getSystemMetrics.Call(SM_CYSIZEFRAME)
-					metricPadding, _, _ := getSystemMetrics.Call(SM_CXPADDEDBORDER)
-					borderX := int(metricX)
-					borderY := int(metricY)
-					padding := int(metricPadding)
-					if borderX <= 0 {
-						borderX = 8
-					}
-					if borderY <= 0 {
-						borderY = 8
-					}
-					borderX += padding
-					borderY += padding
-					left := x < int(bounds.left)+borderX
-					right := x >= int(bounds.right)-borderX
-					top := y < int(bounds.top)+borderY
-					bottom := y >= int(bounds.bottom)-borderY
-					switch {
-					case left && top:
-						return HTTOPLEFT
-					case right && top:
-						return HTTOPRIGHT
-					case left && bottom:
-						return HTBOTTOMLEFT
-					case right && bottom:
-						return HTBOTTOMRIGHT
-					case left:
-						return HTLEFT
-					case right:
-						return HTRIGHT
-					case top:
-						return HTTOP
-					case bottom:
-						return HTBOTTOM
-					default:
-						return HTCLIENT
-					}
-				}
-			}
-			result, _, _ := callWindowProc.Call(previousProc, window, message, wParam, lParam)
-			return result
-		})
-		setWindowLongPtr.Call(hwnd, uintptr(wndProcIndex), fullClientProc)
-	}
-
-	// Extend the DWM frame across the whole client area. With a custom HTML
-	// title bar, the default 1px frame leaves the WS_THICKFRAME non-client
-	// inset visible as a dark strip above and beside the app (7px on Windows
-	// 11 at the default DPI). The resize style remains enabled, so the native
-	// hit-testing/shadow behavior is preserved while the WebView fills the
-	// window edge-to-edge.
+func extendDWMFrame(hwnd uintptr) {
 	dwmapi := windows.NewLazySystemDLL("dwmapi.dll")
 	dwmExtend := dwmapi.NewProc("DwmExtendFrameIntoClientArea")
-	type MARGINS struct {
-		CxLeftWidth, CxRightWidth, CyTopHeight, CyBottomHeight int32
+	type marginsRect struct {
+		cxLeftWidth, cxRightWidth, cyTopHeight, cyBottomHeight int32
 	}
-	margins := MARGINS{-1, -1, -1, -1}
-	dwmExtend.Call(hwnd, uintptr(unsafe.Pointer(&margins)))
-
-	setWindowPos.Call(
-		hwnd,
-		0,
-		0, 0, 0, 0,
-		SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER,
-	)
+	margins := marginsRect{-1, -1, -1, -1}
+	_, _, _ = dwmExtend.Call(hwnd, uintptr(unsafe.Pointer(&margins)))
 }
 
 func windowMinimize() {
-	window, _ := currentWebView()
-	if window != nil {
-		window.Dispatch(func() {
-			hwnd := window.Window()
-			if hwnd != nil {
-				user32 := windows.NewLazySystemDLL("user32.dll")
-				showWindow := user32.NewProc("ShowWindow")
-				showWindow.Call(uintptr(hwnd), 6) // SW_MINIMIZE
-			}
-		})
+	host, _ := currentHost()
+	if host == nil {
+		return
 	}
+	host.dispatch(func() {
+		if host.hwnd != 0 {
+			_, _, _ = procShowWindow.Call(host.hwnd, 6) // SW_MINIMIZE
+		}
+	})
 }
 
 func windowToggleMaximize() {
-	window, _ := currentWebView()
-	if window != nil {
-		window.Dispatch(func() {
-			hwnd := window.Window()
-			if hwnd != nil {
-				user32 := windows.NewLazySystemDLL("user32.dll")
-				isZoomed := user32.NewProc("IsZoomed")
-				showWindow := user32.NewProc("ShowWindow")
-				res, _, _ := isZoomed.Call(uintptr(hwnd))
-				if res != 0 {
-					showWindow.Call(uintptr(hwnd), 9) // SW_RESTORE
-				} else {
-					showWindow.Call(uintptr(hwnd), 3) // SW_MAXIMIZE
-				}
-			}
-		})
+	host, _ := currentHost()
+	if host == nil {
+		return
 	}
+	host.dispatch(func() {
+		if host.hwnd == 0 {
+			return
+		}
+		res, _, _ := procIsZoomed.Call(host.hwnd)
+		if res != 0 {
+			_, _, _ = procShowWindow.Call(host.hwnd, 9) // SW_RESTORE
+		} else {
+			_, _, _ = procShowWindow.Call(host.hwnd, 3) // SW_MAXIMIZE
+		}
+	})
 }
 
+// windowClose unloads WebView2 into the tray without blocking the UI thread
+// RPC callback that invoked it, so the message loop can process wmClose
+// cleanly and tear down all child msedgewebview2.exe processes.
 func windowClose() {
-	window, _ := currentWebView()
-	if window != nil {
-		window.Dispatch(func() {
-			hwnd := window.Window()
-			if hwnd != nil {
-				user32 := windows.NewLazySystemDLL("user32.dll")
-				showWindow := user32.NewProc("ShowWindow")
-				showWindow.Call(uintptr(hwnd), 0) // SW_HIDE (clean minimize to tray)
-			}
-		})
+	host, _ := currentHost()
+	if host == nil || host.hwnd == 0 {
+		return
 	}
+	webviewHWND.Store(0)
+	setHostState(nil, false)
+	_, _, _ = procPostMessageW.Call(host.hwnd, wmClose, 0, 0)
 }
 
 func windowStartDrag() {
-	window, _ := currentWebView()
-	if window != nil {
-		window.Dispatch(func() {
-			hwnd := window.Window()
-			if hwnd != nil {
-				user32 := windows.NewLazySystemDLL("user32.dll")
-				releaseCapture := user32.NewProc("ReleaseCapture")
-				sendMessage := user32.NewProc("SendMessageW")
-				releaseCapture.Call()
-				sendMessage.Call(uintptr(hwnd), 0x00A1 /* WM_NCLBUTTONDOWN */, 2 /* HTCAPTION */, 0)
-			}
-		})
+	host, _ := currentHost()
+	if host == nil {
+		return
 	}
+	host.dispatch(func() {
+		if host.hwnd != 0 {
+			_, _, _ = procReleaseCapture.Call()
+			_, _, _ = procSendMessageW.Call(host.hwnd, wmNCLButtonDown, 2 /* HTCAPTION */, 0)
+		}
+	})
 }
 
-func windowStartResize(edge string) {
-	window, _ := currentWebView()
-	if window != nil {
-		window.Dispatch(func() {
-			hwnd := window.Window()
-			if hwnd != nil {
-				var ht uintptr
-				switch strings.ToLower(strings.TrimSpace(edge)) {
-				case "left", "w":
-					ht = 10 // HTLEFT
-				case "right", "e":
-					ht = 11 // HTRIGHT
-				case "top", "n":
-					ht = 12 // HTTOP
-				case "top-left", "nw":
-					ht = 13 // HTTOPLEFT
-				case "top-right", "ne":
-					ht = 14 // HTTOPRIGHT
-				case "bottom", "s":
-					ht = 15 // HTBOTTOM
-				case "bottom-left", "sw":
-					ht = 16 // HTBOTTOMLEFT
-				case "bottom-right", "se":
-					ht = 17 // HTBOTTOMRIGHT
-				default:
-					return
-				}
-				user32 := windows.NewLazySystemDLL("user32.dll")
-				releaseCapture := user32.NewProc("ReleaseCapture")
-				sendMessage := user32.NewProc("SendMessageW")
-				releaseCapture.Call()
-				sendMessage.Call(uintptr(hwnd), 0x00A1 /* WM_NCLBUTTONDOWN */, ht, 0)
-			}
-		})
+func windowStartResize(edgeName string) {
+	host, _ := currentHost()
+	if host == nil {
+		return
 	}
+	host.dispatch(func() {
+		if host.hwnd == 0 {
+			return
+		}
+		var ht uintptr
+		switch strings.ToLower(strings.TrimSpace(edgeName)) {
+		case "left", "w":
+			ht = htLeft
+		case "right", "e":
+			ht = htRight
+		case "top", "n":
+			ht = htTop
+		case "top-left", "nw":
+			ht = htTopLeft
+		case "top-right", "ne":
+			ht = htTopRight
+		case "bottom", "s":
+			ht = htBottom
+		case "bottom-left", "sw":
+			ht = htBottomLeft
+		case "bottom-right", "se":
+			ht = htBottomRight
+		default:
+			return
+		}
+		_, _, _ = procReleaseCapture.Call()
+		_, _, _ = procSendMessageW.Call(host.hwnd, wmNCLButtonDown, ht, 0)
+	})
 }
 
 func windowIsMaximized() bool {
-	window, _ := currentWebView()
-	if window != nil {
-		hwnd := window.Window()
-		if hwnd != nil {
-			user32 := windows.NewLazySystemDLL("user32.dll")
-			isZoomed := user32.NewProc("IsZoomed")
-			res, _, _ := isZoomed.Call(uintptr(hwnd))
-			return res != 0
-		}
+	hwnd := webviewHWND.Load()
+	if hwnd == 0 {
+		return false
 	}
-	return false
+	res, _, _ := procIsZoomed.Call(hwnd)
+	return res != 0
 }
 
-// setDarkTitleBar enables the dark immersive title bar via DWM.
-// Must be called from the UI thread (inside w.Dispatch()).
 func setDarkTitleBar(hwnd uintptr) {
-	// DWMWA_USE_IMMERSIVE_DARK_MODE = 20
-	const DWMWA_USE_IMMERSIVE_DARK_MODE = 20
-
+	const dwmwaUseImmersiveDarkMode = 20
 	dwmapi := windows.NewLazySystemDLL("dwmapi.dll")
 	dwmset := dwmapi.NewProc("DwmSetWindowAttribute")
-
-	dark := uint32(1) // TRUE = dark title bar
-	dwmset.Call(
-		hwnd,
-		DWMWA_USE_IMMERSIVE_DARK_MODE,
-		uintptr(unsafe.Pointer(&dark)),
-		4, // sizeof(uint32)
-	)
+	dark := uint32(1)
+	_, _, _ = dwmset.Call(hwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&dark)), 4)
 }
 
-// setWindowIcons sets both the large (taskbar/Alt-Tab) and small (titlebar) icons on the window.
 func setWindowIcons(hwnd uintptr) {
 	const (
-		WM_SETICON  = 0x0080
-		ICON_SMALL  = 0
-		ICON_BIG    = 1
-		IMAGE_ICON  = 1
-		LR_SHARED   = 0x00008000
-		SM_CXICON   = 11
-		SM_CYICON   = 12
-		SM_CXSMICON = 49
-		SM_CYSMICON = 50
+		wmSetIcon = 0x0080
+		iconSmall = 0
+		iconBig   = 1
+		smCxIcon  = 11
+		smCyIcon  = 12
+		smCxSm    = 49
+		smCySm    = 50
 	)
-
-	user32 := windows.NewLazySystemDLL("user32.dll")
-	sendMessage := user32.NewProc("SendMessageW")
-	loadImage := user32.NewProc("LoadImageW")
-	getSystemMetrics := user32.NewProc("GetSystemMetrics")
-
 	var hinstance windows.Handle
 	_ = windows.GetModuleHandleEx(0, nil, &hinstance)
+	cxSm, _, _ := procGetSystemMetrics.Call(smCxSm)
+	cySm, _, _ := procGetSystemMetrics.Call(smCySm)
+	cxLg, _, _ := procGetSystemMetrics.Call(smCxIcon)
+	cyLg, _, _ := procGetSystemMetrics.Call(smCyIcon)
 
-	cxSm, _, _ := getSystemMetrics.Call(SM_CXSMICON)
-	cySm, _, _ := getSystemMetrics.Call(SM_CYSMICON)
-	cxLg, _, _ := getSystemMetrics.Call(SM_CXICON)
-	cyLg, _, _ := getSystemMetrics.Call(SM_CYICON)
-
-	// Resource ID 1 is MAINICON / RT_GROUP_ICON in rsrc_windows_amd64.syso
-	hSmall, _, _ := loadImage.Call(uintptr(hinstance), 1, IMAGE_ICON, cxSm, cySm, LR_SHARED)
-	if hSmall != 0 {
-		sendMessage.Call(hwnd, WM_SETICON, ICON_SMALL, hSmall)
+	if hSmall, _, _ := procLoadImageW.Call(uintptr(hinstance), 1, imageIcon, cxSm, cySm, lrShared); hSmall != 0 {
+		_, _, _ = procSendMessageW.Call(hwnd, wmSetIcon, iconSmall, hSmall)
 	}
-
-	hBig, _, _ := loadImage.Call(uintptr(hinstance), 1, IMAGE_ICON, cxLg, cyLg, LR_SHARED)
-	if hBig != 0 {
-		sendMessage.Call(hwnd, WM_SETICON, ICON_BIG, hBig)
+	if hBig, _, _ := procLoadImageW.Call(uintptr(hinstance), 1, imageIcon, cxLg, cyLg, lrShared); hBig != 0 {
+		_, _, _ = procSendMessageW.Call(hwnd, wmSetIcon, iconBig, hBig)
 	}
 }
 
-// safeOpenDashboard tries WebView2 first, falls back to Chrome --app=
-func safeOpenDashboard(url string) {
+func openExternalURL(raw string) error {
+	clean, err := validateExternalURL(raw)
+	if err != nil {
+		return err
+	}
+	verb, err := windows.UTF16PtrFromString("open")
+	if err != nil {
+		return err
+	}
+	target, err := windows.UTF16PtrFromString(clean)
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(0, verb, target, nil, nil, windows.SW_SHOWNORMAL)
+}
+
+// safeOpenDashboard launches the hardened WebView2 window, or falls back to Chrome --app=.
+func safeOpenDashboard(targetURL string) {
 	webviewMu.Lock()
-	if webviewOpening || webviewWindow != nil {
+	if webviewOpening || webviewHost != nil {
 		webviewMu.Unlock()
 		return
 	}
 	webviewOpening = true
 	webviewMu.Unlock()
 
+	if os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") == "" {
+		_ = os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-features=msEdgeTranslate,msEdgeShopping,msEdgeSidebar,InterestFeedV2")
+	}
+
 	go func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		defer func() {
 			if rec := recover(); rec != nil {
-				setWebViewState(nil, false)
+				webviewHWND.Store(0)
+				setHostState(nil, false)
 				writeReport("webview-panic", fmt.Sprintf("panic in Windows WebView host: %v", rec))
 			}
 		}()
 
 		uninitializeCOM, err := initializeCOM()
 		if err != nil {
-			setWebViewState(nil, false)
+			setHostState(nil, false)
 			writeReport("webview-startup", err.Error())
 			slog.Error("WebView2 COM initialization failed", "error", err)
 			return
@@ -393,121 +246,112 @@ func safeOpenDashboard(url string) {
 
 		dataPath := filepath.Join(filepath.Dir(reportDir), "webview2")
 		if err := os.MkdirAll(dataPath, 0o700); err != nil {
-			setWebViewState(nil, false)
+			setHostState(nil, false)
 			writeReport("webview-startup", fmt.Sprintf("create WebView2 data directory: %v", err))
 			slog.Error("WebView2 data directory unavailable", "error", err)
 			return
 		}
 
-		w := webview2.NewWithOptions(webview2.WebViewOptions{
-			Debug:     false,
-			AutoFocus: true,
-			DataPath:  dataPath,
-			WindowOptions: webview2.WindowOptions{
-				Title:  "RiftOps",
-				Width:  1280,
-				Height: 800,
-				IconId: 1, // MAINICON resource from .syso
-				Center: true,
-			},
-		})
-		if w == nil {
-			setWebViewState(nil, false)
-			writeReport("webview-startup", "WebView2 returned no window; the runtime may be unavailable or its profile could not be initialized")
-			// WebView2 runtime unavailable — fall back to Chrome
-			slog.Warn("WebView2 unavailable, falling back to Chrome app mode")
-			err := launchBrowserApp(url)
-			if err != nil {
-				slog.Error("Failed to launch browser fallback", "error", err)
+		host, err := newDesktopHost("RiftOps", dataPath, 1280, 800)
+		if err != nil {
+			setHostState(nil, false)
+			writeReport("webview-startup", err.Error())
+			slog.Warn("WebView2 unavailable, falling back to browser app mode", "error", err)
+			if fallbackErr := launchBrowserApp(targetURL); fallbackErr != nil {
+				slog.Error("Failed to launch browser fallback", "error", fallbackErr)
 			}
 			return
 		}
 
-		w.SetSize(1024, 700, webview2.HintMin)
-
-		w.Bind("riftopsMinimizeWindow", func() {
-			windowMinimize()
-		})
-		w.Bind("riftopsMaximizeWindow", func() {
-			windowToggleMaximize()
-		})
-		w.Bind("riftopsCloseWindow", func() {
-			windowClose()
-		})
-		w.Bind("riftopsStartWindowDrag", func() {
-			windowStartDrag()
-		})
-		w.Bind("riftopsStartWindowResize", func(edge string) {
-			windowStartResize(edge)
-		})
-		w.Bind("riftopsIsWindowMaximized", func() bool {
-			return windowIsMaximized()
-		})
-
-		setWebViewState(w, false)
-		w.Navigate(url)
-
-		// Set frameless window, dark title bar and native window icons after window is ready
-		w.Dispatch(func() {
-			hwnd := w.Window()
-			if hwnd != nil {
-				setFramelessWindow(uintptr(hwnd))
-				setDarkTitleBar(uintptr(hwnd))
-				setWindowIcons(uintptr(hwnd))
+		host.bind("riftopsMinimizeWindow", func() { windowMinimize() })
+		host.bind("riftopsMaximizeWindow", func() { windowToggleMaximize() })
+		host.bind("riftopsCloseWindow", func() { windowClose() })
+		host.bind("riftopsStartWindowDrag", func() { windowStartDrag() })
+		host.bind("riftopsStartWindowResize", func(edgeName string) { windowStartResize(edgeName) })
+		host.bind("riftopsIsWindowMaximized", func() bool { return windowIsMaximized() })
+		host.bind("riftopsOpenExternal", func(rawURL string) {
+			if openErr := openExternalURL(rawURL); openErr != nil {
+				slog.Debug("openExternalURL rejected", "error", openErr)
 			}
 		})
 
-		w.Run()
-		// Run() returns when the window is closed or Terminate() called
-		setWebViewState(nil, false)
-		slog.Info("RiftOps WebView window closed")
+		webviewHWND.Store(host.hwnd)
+		setDarkTitleBar(host.hwnd)
+		setWindowIcons(host.hwnd)
+		setHostState(host, false)
+
+		host.chromium.Navigate(targetURL)
+		host.run()
+
+		webviewHWND.Store(0)
+		setHostState(nil, false)
+		slog.Info("RiftOps WebView window unloaded to tray")
 	}()
 }
 
-// showWebViewWindow brings the existing WebView2 window to front.
-// If the window was closed, it re-creates a WebView2 window.
+// showWebViewWindow focuses the open window or recreates WebView2 from tray.
 func showWebViewWindow() {
-	window, opening := currentWebView()
-	if window != nil {
-		window.Dispatch(func() {
-			hwnd := window.Window()
-			if hwnd != nil {
-				user32 := windows.NewLazySystemDLL("user32.dll")
-				showWindow := user32.NewProc("ShowWindow")
-				setForeground := user32.NewProc("SetForegroundWindow")
-				isIconic := user32.NewProc("IsIconic")
-				isMin, _, _ := isIconic.Call(uintptr(hwnd))
-				if isMin != 0 {
-					showWindow.Call(uintptr(hwnd), 9) // SW_RESTORE
-				} else {
-					showWindow.Call(uintptr(hwnd), 5) // SW_SHOW
-				}
-				setForeground.Call(uintptr(hwnd))
-				setWindowIcons(uintptr(hwnd))
+	host, opening := currentHost()
+	if host != nil {
+		host.dispatch(func() {
+			if host.hwnd == 0 {
+				return
 			}
+			isMin, _, _ := procIsIconic.Call(host.hwnd)
+			if isMin != 0 {
+				_, _, _ = procShowWindow.Call(host.hwnd, 9) // SW_RESTORE
+			} else {
+				_, _, _ = procShowWindow.Call(host.hwnd, swShow)
+			}
+			if host.chromium != nil && host.minimized {
+				host.minimized = false
+				if ctrl := host.chromium.GetController(); ctrl != nil {
+					_ = ctrl.PutIsVisible(true)
+				}
+			}
+			_, _, _ = procSetForegroundWnd.Call(host.hwnd)
+			setWindowIcons(host.hwnd)
 		})
-	} else if !opening {
-		// Window was closed — re-create a native WebView2 window
+		return
+	}
+	if !opening {
 		safeOpenDashboard(clientURL)
 	}
 }
 
-// destroyWebView destroys the WebView2 window
+// destroyWebView tears down the WebView2 controller and window cleanly so
+// child msedgewebview2.exe processes exit immediately.
 func destroyWebView() {
-	window, _ := currentWebView()
-	if window != nil {
-		window.Destroy()
-		time.Sleep(50 * time.Millisecond)
+	host, _ := currentHost()
+	if host == nil {
+		webviewHWND.Store(0)
+		return
+	}
+	webviewHWND.Store(0)
+	setHostState(nil, false)
+	_, _, _ = procPostMessageW.Call(host.hwnd, wmClose, 0, 0)
+	tid, _, _ := procGetCurrentThread.Call()
+	if tid == host.mainThread {
+		return
+	}
+	select {
+	case <-host.done:
+	case <-time.After(750 * time.Millisecond):
 	}
 }
 
 // pumpUIThread asks the WebView2 message loop to run cb. It returns false
 // when no window exists, in which case the watchdog skips UI probing.
-func pumpUIThread(cb func()) bool {
-	w, _ := currentWebView()
-	if w == nil {
+func pumpUIThread(cb func()) (scheduled bool) {
+	host, _ := currentHost()
+	if host == nil {
 		return false
 	}
-	w.Dispatch(cb)
+	defer func() {
+		if recover() != nil {
+			scheduled = false
+		}
+	}()
+	host.dispatch(cb)
 	return true
 }

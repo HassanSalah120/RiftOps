@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.11.0 — 2026-12-27
+
+- Redesigned the 12 desktop workspaces and first-run setup with new artwork, clearer navigation, and layouts that adapt to narrow windows.
+- Home brings the launcher, account menu, Solo/Duo rank, quick controls, and five expandable recent matches together. Saved splash preferences still apply.
+- Browse accounts by rank and region, open account details, and collapse filters on smaller screens. The phone layout includes a navigation dock.
+- Play & Queue keeps the selected queue, lanes, and draft rules together and handles partial client responses during startup.
+
+- Corrected the public safety, phone-capability, and toolchain claims so they match the local client API, the loopback chat proxy, and the LAN companion. Added `SAFE_FEATURES.md` and `SECURITY_AUDIT.md`, and pointed the security policy at the 2.11.x stream.
+- Kept account switching off the phone, stopped the home rank card and apex ladder parser from filling in missing decay and cutoff numbers, and used League's floor for a partial ladder instead of the lowest listed player. Saved regions match the platform cache key, and desktop browser requests must come from this app's own loopback address.
+- Read Grandmaster and Challenger from their own divisions in the apex ladder. The first division is Challenger even when Grandmaster was requested.
+- Home recent games now match the signed-in player through League's participant identity. Mission lists accept League's epoch timestamps and read objective progress from the nested progress object.
+- Saved auto-pick and auto-ban run during champion select even when Full Auto is stopped, and they wait until League marks the local turn in progress. Live Game reads the queue session while matchmaking and champion select are open.
+- ARAM follows the saved card priority and bench list, and it leaves an unlisted card, bans, and rerolls alone. Arena follows Bravery and named champions; a list that only says First available does not lock a champion.
+- Home can restart a stuck Riot Client and the selected game without leaving the signed-in card. Restart closes the running client first, then starts it again.
+
 ## v2.10.24 — 2026-11-22
 
 - **Hextech Accounts Hub Redesign**: Overhauled the Accounts Hub into an expansive, full-width responsive card layout. Removed the cramped fixed sidebar, centered rank wings, and unified account cards with clean single-line status badges.

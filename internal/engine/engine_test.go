@@ -253,3 +253,38 @@ func TestLaunchProfileSelectionPersistsAndUpdatesSnapshot(t *testing.T) {
 		t.Fatalf("persisted active profile = %+v, want login username %q", persisted.ActiveProfile(), profile.LoginUsername)
 	}
 }
+
+func TestEnsureLoopbackHostOrDNSAllowsDNSFallbackWithoutAdmin(t *testing.T) {
+	attempts := 0
+	err := ensureLoopbackHostOrDNS(
+		context.Background(),
+		"riftops-test.duckdns.org",
+		func(string) error { return errors.New("cannot update the Windows hosts file; run RiftOps as administrator") },
+		func(context.Context, string) error {
+			attempts++
+			if attempts < 2 {
+				return errors.New("temporary dns cache miss")
+			}
+			return nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("expected DNS loopback fallback to succeed, got %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("resolve attempts = %d, want 2", attempts)
+	}
+}
+
+func TestEnsureLoopbackHostOrDNSReturnsHostErrorWhenDNSFails(t *testing.T) {
+	wantErr := errors.New("cannot update the Windows hosts file; run RiftOps as administrator")
+	err := ensureLoopbackHostOrDNS(
+		context.Background(),
+		"riftops-test.duckdns.org",
+		func(string) error { return wantErr },
+		func(context.Context, string) error { return errors.New("no loopback") },
+	)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("err = %v, want %v", err, wantErr)
+	}
+}

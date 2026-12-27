@@ -6,7 +6,7 @@ import {
   isArenaChampSelect,
   isArenaQueue,
   shouldUseArenaBravery,
-} from '../src/arenaBravery.ts';
+} from '../src/lib/arenaBravery.ts';
 
 test('Arena queues are detected by current queue ids and metadata', () => {
   assert.equal(isArenaQueue(1700), true);

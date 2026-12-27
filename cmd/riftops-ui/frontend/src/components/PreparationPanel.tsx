@@ -28,9 +28,20 @@ import {
   type PreparationPreset,
   type ProfilePreset,
 } from '../api';
-import { ActionFeedback, WorkspaceSection, type FeedbackState } from './DesignPrimitives';
+import { ActionFeedback, EmptyState, WorkspaceSection, type FeedbackState } from './DesignPrimitives';
+import GlassSelect from './GlassSelect';
+import { errorMessage } from '../lib/errors';
 
 type Spell = { id: number; name: string };
+type CustomBotEntry = {
+  id?: number;
+  championId?: number;
+  name?: string;
+  championName?: string;
+  difficulty?: string;
+  teamId?: string | number;
+  champion?: { id?: number; name?: string };
+};
 type Props = {
   connected: boolean;
   remoteClient?: boolean;
@@ -64,7 +75,7 @@ export default function PreparationPanel({
 }: Props) {
   const [lobbies, setLobbies] = useState<LobbyPreset[]>([]);
   const [preparations, setPreparations] = useState<PreparationPreset[]>([]);
-  const [bots, setBots] = useState<any[]>([]);
+  const [bots, setBots] = useState<CustomBotEntry[]>([]);
   const [name, setName] = useState('Ranked preparation');
   const [lobbyName, setLobbyName] = useState('Quick lobby');
   const [busy, setBusy] = useState('');
@@ -90,8 +101,8 @@ export default function PreparationPanel({
       setPreparations(nextPreparations);
       setBots(nextBots);
       setProfiles(nextProfiles);
-    } catch (error: any) {
-      setFeedback({ tone: 'error', message: error?.message || 'Preparation data is unavailable.' });
+    } catch (error) {
+      setFeedback({ tone: 'error', message: errorMessage(error, 'Preparation data is unavailable.') });
     }
   }, [connected, remoteClient]);
 
@@ -113,7 +124,11 @@ export default function PreparationPanel({
         const values = Array.isArray(rawSpells) ? rawSpells : Object.values(rawSpells || {});
         setSpells(Array.from(new Map(
           values
-            .map((spell: any) => ({ id: Number(spell.id), name: String(spell.name || `Spell ${spell.id}`) }))
+            .map((entry) => {
+              const spell = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+              const id = Number(spell.id);
+              return { id, name: String(spell.name || `Spell ${id}`) };
+            })
             .filter((spell: Spell) => Number.isSafeInteger(spell.id) && spell.id > 0 && spell.id !== 0xffffffff)
             .map((spell) => [spell.id, spell]),
         ).values()));
@@ -139,8 +154,8 @@ export default function PreparationPanel({
       });
       await load();
       setFeedback({ tone: 'success', message: 'Quick lobby preset saved.' });
-    } catch (error: any) {
-      setFeedback({ tone: 'error', message: error?.message || 'Could not save lobby preset.' });
+    } catch (error) {
+      setFeedback({ tone: 'error', message: errorMessage(error, 'Could not save lobby preset.') });
     } finally {
       setBusy('');
     }
@@ -163,8 +178,8 @@ export default function PreparationPanel({
       });
       await load();
       setFeedback({ tone: 'success', message: 'Preparation preset saved.' });
-    } catch (error: any) {
-      setFeedback({ tone: 'error', message: error?.message || 'Could not save preparation preset.' });
+    } catch (error) {
+      setFeedback({ tone: 'error', message: errorMessage(error, 'Could not save preparation preset.') });
     } finally {
       setBusy('');
     }
@@ -197,8 +212,8 @@ export default function PreparationPanel({
         partial ? 'Preset partially applied; review the per-field result.' : `${kind === 'lobby' ? 'Lobby' : 'Preparation'} preset applied.`,
         partial ? 'info' : 'success',
       );
-    } catch (error: any) {
-      onToast(error?.message || 'Preset could not be applied.', 'error');
+    } catch (error) {
+      onToast(errorMessage(error, 'Preset could not be applied.'), 'error');
     } finally {
       setBusy('');
     }
@@ -211,8 +226,8 @@ export default function PreparationPanel({
       if (kind === 'lobby') await deleteLobbyPreset(id);
       else await deletePreparationPreset(id);
       await load();
-    } catch (error: any) {
-      setFeedback({ tone: 'error', message: error?.message || 'Preset could not be deleted.' });
+    } catch (error) {
+      setFeedback({ tone: 'error', message: errorMessage(error, 'Preset could not be deleted.') });
     } finally {
       setBusy('');
     }
@@ -236,14 +251,14 @@ export default function PreparationPanel({
         partial ? 'Profile preset partially applied; review it on desktop.' : 'Profile preset applied.',
         partial ? 'info' : 'success',
       );
-    } catch (error: any) {
-      onToast(error?.message || 'Profile preset could not be applied.', 'error');
+    } catch (error) {
+      onToast(errorMessage(error, 'Profile preset could not be applied.'), 'error');
     } finally {
       setBusy('');
     }
   };
 
-  const addBot = async (bot: any) => {
+  const addBot = async (bot: CustomBotEntry) => {
     if (remoteClient) return;
     const champion = Number(bot.championId || bot.id || bot.champion?.id || 0);
     if (!champion) return;
@@ -255,8 +270,8 @@ export default function PreparationPanel({
         String(bot.teamId || '100') === '200' ? '200' : '100',
       );
       setFeedback({ tone: 'success', message: 'Bot added to the custom lobby.' });
-    } catch (error: any) {
-      setFeedback({ tone: 'error', message: error?.message || 'League rejected the custom bot.' });
+    } catch (error) {
+      setFeedback({ tone: 'error', message: errorMessage(error, 'League rejected the custom bot.') });
     } finally {
       setBusy('');
     }
@@ -275,8 +290,8 @@ export default function PreparationPanel({
       });
       setSnapshots(await fetchItemSetSnapshots());
       setFeedback({ tone: 'success', message: 'RiftOps-managed League item set applied. A rollback snapshot was saved.' });
-    } catch (error: any) {
-      setFeedback({ tone: 'error', message: error?.message || 'Could not apply the managed item set.' });
+    } catch (error) {
+      setFeedback({ tone: 'error', message: errorMessage(error, 'Could not apply the managed item set.') });
     } finally {
       setBusy('');
     }
@@ -288,8 +303,8 @@ export default function PreparationPanel({
     try {
       await rollbackManagedItemSet(snapshots[0].id);
       setFeedback({ tone: 'success', message: 'League item sets restored from the latest snapshot.' });
-    } catch (error: any) {
-      setFeedback({ tone: 'error', message: error?.message || 'Could not restore the item-set snapshot.' });
+    } catch (error) {
+      setFeedback({ tone: 'error', message: errorMessage(error, 'Could not restore the item-set snapshot.') });
     } finally {
       setBusy('');
     }
@@ -316,12 +331,12 @@ export default function PreparationPanel({
         <ActionFeedback state={feedback} />
 
         {!remoteClient && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
-            <div className="flex items-end gap-2 p-3 rounded-xl bg-dark-bg/50 border border-white/5">
-              <label className="flex-1 flex flex-col gap-1 text-xs text-text-muted">
+          <div className="grid grid-cols-1 gap-3 mb-4">
+            <div className="flex flex-col sm:flex-row sm:items-end gap-2.5 p-3 rounded-xl bg-white/[0.03] border border-white/[0.08] min-w-0">
+              <label className="min-w-0 flex-1 flex flex-col gap-1 text-xs text-text-muted">
                 <span>Lobby preset name</span>
                 <input
-                  className="px-3 py-1.5 rounded-lg bg-dark-card border border-white/10 text-white text-xs focus:border-primary/50 focus:outline-none"
+                  className="w-full min-w-0 px-3 py-1.5 rounded-lg bg-white/[0.05] border border-white/10 text-white text-xs focus:border-cyan-400/55 focus:outline-none"
                   value={lobbyName}
                   maxLength={48}
                   onChange={(event) => setLobbyName(event.target.value)}
@@ -329,7 +344,7 @@ export default function PreparationPanel({
               </label>
               <button
                 type="button"
-                className="btn-secondary flex items-center gap-1.5 px-3 py-2 text-xs"
+                className="btn-secondary shrink-0 whitespace-nowrap flex items-center justify-center gap-1.5 px-3 py-2 text-xs"
                 onClick={() => void saveCurrentLobby()}
                 disabled={!connected || queueId <= 0 || busy !== ''}
               >
@@ -338,11 +353,11 @@ export default function PreparationPanel({
               </button>
             </div>
 
-            <div className="flex items-end gap-2 p-3 rounded-xl bg-dark-bg/50 border border-white/5">
-              <label className="flex-1 flex flex-col gap-1 text-xs text-text-muted">
+            <div className="flex flex-col sm:flex-row sm:items-end gap-2.5 p-3 rounded-xl bg-white/[0.03] border border-white/[0.08] min-w-0">
+              <label className="min-w-0 flex-1 flex flex-col gap-1 text-xs text-text-muted">
                 <span>Preparation preset name</span>
                 <input
-                  className="px-3 py-1.5 rounded-lg bg-dark-card border border-white/10 text-white text-xs focus:border-primary/50 focus:outline-none"
+                  className="w-full min-w-0 px-3 py-1.5 rounded-lg bg-white/[0.05] border border-white/10 text-white text-xs focus:border-cyan-400/55 focus:outline-none"
                   value={name}
                   maxLength={48}
                   onChange={(event) => setName(event.target.value)}
@@ -350,7 +365,7 @@ export default function PreparationPanel({
               </label>
               <button
                 type="button"
-                className="btn-primary flex items-center gap-1.5 px-3 py-2 text-xs"
+                className="btn-primary shrink-0 whitespace-nowrap flex items-center justify-center gap-1.5 px-3 py-2 text-xs"
                 onClick={() => void saveCurrentPreparation()}
                 disabled={!connected || busy !== ''}
               >
@@ -362,40 +377,36 @@ export default function PreparationPanel({
         )}
 
         {!remoteClient && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-dark-bg/40 border border-white/5 mb-4 items-center">
-            <label className="flex flex-col gap-1 text-xs text-text-muted">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] mb-4 items-end">
+            <div className="flex flex-col gap-1 text-xs text-text-muted min-w-0">
               <span>Summoner spell 1</span>
-              <select
-                className="px-3 py-1.5 rounded-lg bg-dark-card border border-white/10 text-white text-xs focus:border-primary/50 focus:outline-none"
-                value={spell1Id || ''}
-                onChange={(event) => setSpell1Id(Number(event.target.value))}
-              >
-                <option value="">No change</option>
-                {spells.map((spell) => (
-                  <option key={spell.id} value={spell.id}>
-                    {spell.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+              <GlassSelect
+                variant="field"
+                value={String(spell1Id || '')}
+                onChange={(val) => setSpell1Id(Number(val))}
+                ariaLabel="Summoner spell 1"
+                options={[
+                  { value: '', label: 'No change' },
+                  ...spells.map((spell) => ({ value: String(spell.id), label: spell.name })),
+                ]}
+              />
+            </div>
 
-            <label className="flex flex-col gap-1 text-xs text-text-muted">
+            <div className="flex flex-col gap-1 text-xs text-text-muted min-w-0">
               <span>Summoner spell 2</span>
-              <select
-                className="px-3 py-1.5 rounded-lg bg-dark-card border border-white/10 text-white text-xs focus:border-primary/50 focus:outline-none"
-                value={spell2Id || ''}
-                onChange={(event) => setSpell2Id(Number(event.target.value))}
-              >
-                <option value="">No change</option>
-                {spells.map((spell) => (
-                  <option key={spell.id} value={spell.id}>
-                    {spell.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+              <GlassSelect
+                variant="field"
+                value={String(spell2Id || '')}
+                onChange={(val) => setSpell2Id(Number(val))}
+                ariaLabel="Summoner spell 2"
+                options={[
+                  { value: '', label: 'No change' },
+                  ...spells.map((spell) => ({ value: String(spell.id), label: spell.name })),
+                ]}
+              />
+            </div>
 
-            <div className="text-xs text-text-dim sm:text-right">
+            <div className="sm:col-span-2 text-xs text-text-dim pt-1 border-t border-white/[0.06]">
               {itemIds.length
                 ? `${itemIds.length}/6 saved build items will be included.`
                 : 'Save a primary item plan below to include it.'}
@@ -403,12 +414,19 @@ export default function PreparationPanel({
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 gap-4">
           <div className="p-4 rounded-xl bg-dark-card/50 border border-white/5 space-y-3">
             <h4 className="flex items-center gap-2 text-xs font-bold text-text-primary uppercase tracking-wider">
               <Swords className="w-3.5 h-3.5 text-primary" /> Lobby presets
             </h4>
-            {lobbies.length === 0 && <p className="text-xs text-text-dim italic">No lobby presets yet.</p>}
+            {lobbies.length === 0 && (
+              <EmptyState
+                size="compact"
+                icon={Swords}
+                title="No lobby presets yet"
+                description="Save a queue and role pair above to preview or switch lobbies quickly."
+              />
+            )}
             <div className="space-y-2 max-h-60 overflow-y-auto">
               {lobbies.map((preset) => (
                 <div
@@ -451,7 +469,12 @@ export default function PreparationPanel({
               <Check className="w-3.5 h-3.5 text-emerald-400" /> Preparation presets
             </h4>
             {preparations.length === 0 && (
-              <p className="text-xs text-text-dim italic">No preparation presets yet.</p>
+              <EmptyState
+                size="compact"
+                icon={Check}
+                title="No preparation presets yet"
+                description="Store your current champion, runes, spells, and items above for one-click setup."
+              />
             )}
             <div className="space-y-2 max-h-60 overflow-y-auto">
               {preparations.map((preset) => {
@@ -598,7 +621,12 @@ export default function PreparationPanel({
         >
           <div className="space-y-2">
             {profiles.length === 0 && (
-              <small className="text-xs text-text-dim italic">No saved profile presets for this account.</small>
+              <EmptyState
+                size="compact"
+                icon={Save}
+                title="No saved profile presets"
+                description="Create profile presets on the desktop app to apply them from your phone."
+              />
             )}
             {profiles.map((preset) => (
               <div

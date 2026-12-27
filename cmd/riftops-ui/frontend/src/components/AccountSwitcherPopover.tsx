@@ -13,7 +13,6 @@ import {
 } from 'lucide-react';
 import {
   captureSavedLogin,
-  ddProfileIcon,
   fetchConnectedLeagueAccount,
   fetchDDragonVersion,
   fetchLaunchProfiles,
@@ -25,10 +24,12 @@ import {
   type LCUProfile,
   type ProfileSessionStatus,
 } from '../api';
-import { useLCUConnection } from './lcuConnectionContext';
-import { accountRankLabel } from '../utils/accountRank';
+import { useLCUConnection } from '../context/lcuConnectionContext';
+import { accountRankLabel } from '../lib/accountRank';
 import ConfirmModal from './ConfirmModal';
+import { ProfileAvatar } from './DesignPrimitives';
 import type { ConfirmAction } from '../types';
+import { errorCode, errorMessage } from '../lib/errors';
 
 interface AccountSwitcherPopoverProps {
   activeProfileId?: string;
@@ -36,6 +37,8 @@ interface AccountSwitcherPopoverProps {
   onOpenAccountsHub?: () => void;
   showToast?: (title: string, message: string, type?: 'info' | 'success' | 'error') => void;
   className?: string;
+  compact?: boolean;
+  align?: 'left' | 'right';
 }
 
 export default function AccountSwitcherPopover({
@@ -44,6 +47,8 @@ export default function AccountSwitcherPopover({
   onOpenAccountsHub,
   showToast,
   className = '',
+  compact = false,
+  align = 'left',
 }: AccountSwitcherPopoverProps) {
   const { connected: lcuConnected, pageVisible, streamerMode } = useLCUConnection();
   const [isOpen, setIsOpen] = useState(false);
@@ -135,8 +140,8 @@ export default function AccountSwitcherPopover({
         showToast?.('Account Swapped', `Switched to ${profileLabel}. Verify login in Riot Client.`, 'info');
         setIsOpen(false);
       }
-    } catch (err: any) {
-      showToast?.('Switch Failed', err?.message || 'Could not switch Riot profiles.', 'error');
+    } catch (err) {
+      showToast?.('Switch Failed', errorMessage(err, 'Could not switch Riot profiles.'), 'error');
     } finally {
       switchLock.current = false;
       setSwitchingId(null);
@@ -170,11 +175,11 @@ export default function AccountSwitcherPopover({
       await captureSavedLogin(false);
       await loadData();
       showToast?.('Session Saved', `Current Riot login bound to ${streamerMode ? 'profile' : activeProfile.name}.`, 'success');
-    } catch (err: any) {
-      if (err?.code === 'login-not-persisted') {
+    } catch (err) {
+      if (errorCode(err) === 'login-not-persisted') {
         showToast?.('Save Failed', "Cannot save: 'Stay signed in' was not checked in Riot Client. Sign in with 'Stay signed in' checked, then click Save.", 'error');
       } else {
-        showToast?.('Save Failed', err?.message || 'Could not capture current Riot login.', 'error');
+        showToast?.('Save Failed', errorMessage(err, 'Could not capture current Riot login.'), 'error');
       }
     } finally {
       switchLock.current = false;
@@ -185,14 +190,12 @@ export default function AccountSwitcherPopover({
   // Label helpers
   const summoner = lcuProfile?.summoner;
   const currentDisplayName = streamerMode
-    ? 'Demo Player#EUW'
+    ? (summoner || activeProfile || connectedAccount?.riotId ? 'Private profile' : 'Switch account')
     : summoner
       ? (summoner.tagLine ? `${summoner.gameName}#${summoner.tagLine}` : summoner.displayName || summoner.gameName)
       : connectedAccount?.riotId || activeProfile?.name || 'Switch Account';
 
-  const avatarUrl = summoner && ddVersion
-    ? ddProfileIcon(ddVersion, summoner.profileIconId)
-    : undefined;
+  const avatarIconId = summoner?.profileIconId ?? connectedAccount?.profileIconId ?? activeProfile?.rank?.profileIconId;
 
   return (
     <>
@@ -207,31 +210,57 @@ export default function AccountSwitcherPopover({
         }}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
-        className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-surface/90 hover:bg-surface-hover border border-white/10 hover:border-hextech-gold/40 transition cursor-pointer text-left select-none group shadow-sm"
+        className={
+          compact
+            ? 'flex items-center gap-2 h-[32px] px-2.5 rounded-[8px] bg-white/[0.055] hover:bg-white/[0.09] border border-white/[0.11] hover:border-cyan-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition cursor-pointer text-left select-none group'
+            : 'flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-surface/90 hover:bg-surface-hover border border-white/10 hover:border-hextech-gold/40 transition cursor-pointer text-left select-none group shadow-sm'
+        }
         title="Quick Account Switcher"
       >
-        <div className="w-7 h-7 rounded-lg overflow-hidden bg-black/40 border border-white/10 flex items-center justify-center shrink-0">
-          {avatarUrl ? (
-            <img src={avatarUrl} alt="" className="w-full h-full object-cover" />
-          ) : (
-            <Shield className="w-4 h-4 text-hextech-gold" />
-          )}
+        <div
+          className={
+            compact
+              ? 'w-5 h-5 rounded-md overflow-hidden bg-black/40 border border-cyan-400/35 flex items-center justify-center shrink-0'
+              : 'w-7 h-7 rounded-lg overflow-hidden bg-black/40 border border-white/10 flex items-center justify-center shrink-0'
+          }
+        >
+          <ProfileAvatar
+            iconId={avatarIconId}
+            version={ddVersion}
+            size={compact ? 20 : 28}
+            className="w-full h-full object-cover"
+            loading="eager"
+            fallback={<Shield className={`${compact ? 'w-3 h-3' : 'w-4 h-4'} text-hextech-gold`} />}
+          />
         </div>
-        <div className="flex flex-col min-w-0 pr-1">
-          <span className="text-[11px] font-bold text-white group-hover:text-hextech-gold transition truncate max-w-[130px]">
-            {currentDisplayName}
-          </span>
-          <span className="text-[10px] text-text-dim flex items-center gap-1.5 leading-none">
-            <span className={`inline-block w-1.5 h-1.5 rounded-full ${lcuConnected ? 'bg-emerald-400' : 'bg-slate-500'}`} />
-            {lcuConnected ? (activeProfile?.region || 'Connected') : 'League Offline'}
-          </span>
-        </div>
-        <ChevronDown className={`w-3.5 h-3.5 text-text-dim group-hover:text-white transition duration-200 ${isOpen ? 'rotate-180' : ''}`} />
+        {compact ? (
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-xs font-semibold text-slate-50 group-hover:text-cyan-200 transition truncate max-w-[120px]">
+              {currentDisplayName}
+            </span>
+            {activeProfile?.region && (
+              <span className="text-[10px] font-bold text-cyan-300 shrink-0">{activeProfile.region}</span>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col min-w-0 pr-1">
+            <span className="text-[11px] font-bold text-white group-hover:text-hextech-gold transition truncate max-w-[130px]">
+              {currentDisplayName}
+            </span>
+            <span className="text-[10px] text-text-dim flex items-center gap-1.5 leading-none">
+              <span className={`inline-block w-1.5 h-1.5 rounded-full ${lcuConnected ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+              {lcuConnected ? (activeProfile?.region || 'Connected') : 'League Offline'}
+            </span>
+          </div>
+        )}
+        <ChevronDown className={`w-3.5 h-3.5 text-[#9ba6b8] group-hover:text-slate-50 transition duration-200 shrink-0 ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
       {/* Floating Popover Menu */}
       {isOpen && (
-        <div className="absolute left-0 mt-2 w-80 rounded-2xl bg-surface-elevated/95 border border-hextech-gold/30 shadow-[0_12px_40px_rgba(0,0,0,0.8)] backdrop-blur-xl z-50 overflow-hidden animate-fadeIn">
+        <div
+          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} top-full mt-2 w-[360px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-110px)] flex flex-col rounded-2xl ro-inspector-glass z-50 overflow-hidden animate-fadeIn`}
+        >
           {/* Popover Header */}
           <div className="p-3.5 border-b border-white/[0.08] flex items-center justify-between">
             <div>
@@ -250,10 +279,10 @@ export default function AccountSwitcherPopover({
           </div>
 
           {/* Account List */}
-          <div className="max-h-64 overflow-y-auto p-2 space-y-1.5">
+          <div className="max-h-72 overflow-y-auto p-2 space-y-1.5">
             {profiles.length === 0 ? (
               <div className="p-4 text-center text-xs text-text-muted">
-                No saved accounts yet. Add profiles in Home &rarr; Accounts.
+                Add a profile in Accounts to switch here.
               </div>
             ) : (
               profiles.map((profile) => {
@@ -261,6 +290,16 @@ export default function AccountSwitcherPopover({
                 const status = statuses[profile.id];
                 const isSwitching = switchingId === profile.id;
                 const rankText = profile.rank?.solo ? accountRankLabel(profile.rank.solo) : 'Unranked';
+                const tier = (profile.rank?.solo?.tier || 'unranked').toLowerCase();
+                const isLiveMatch = Boolean(
+                  connectedAccount?.available &&
+                  connectedAccount.riotId &&
+                  profile.riotId &&
+                  connectedAccount.riotId.toLowerCase().trim() === profile.riotId.toLowerCase().trim(),
+                );
+                const rowIconId = isLiveMatch || (isActive && lcuConnected)
+                  ? (summoner?.profileIconId ?? connectedAccount?.profileIconId ?? profile.rank?.profileIconId)
+                  : profile.rank?.profileIconId;
 
                 return (
                   <div
@@ -271,29 +310,48 @@ export default function AccountSwitcherPopover({
                         : 'bg-black/30 border-white/[0.06] hover:border-white/20 hover:bg-black/50'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-surface border border-white/10 flex items-center justify-center shrink-0">
-                        <CircleUserRound className={`w-4 h-4 ${isActive ? 'text-hextech-gold' : 'text-text-muted'}`} />
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1 overflow-hidden">
+                      <div className="w-8 h-8 rounded-lg bg-surface border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
+                        {rowIconId !== undefined && rowIconId >= 0 ? (
+                          <ProfileAvatar
+                            iconId={rowIconId}
+                            version={ddVersion}
+                            size={32}
+                            className="w-full h-full object-cover"
+                            fallback={<CircleUserRound className={`w-4 h-4 ${isActive ? 'text-hextech-gold' : 'text-text-muted'}`} />}
+                          />
+                        ) : tier !== 'unranked' ? (
+                          <img
+                            src={`/league/ranks/${tier}.png`}
+                            alt=""
+                            className="w-6 h-6 object-contain"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
+                          />
+                        ) : (
+                          <CircleUserRound className={`w-4 h-4 ${isActive ? 'text-hextech-gold' : 'text-text-muted'}`} />
+                        )}
                       </div>
-                      <div className="flex flex-col min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-bold text-white truncate max-w-[120px]">
+                      <div className="flex flex-col min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-xs font-bold text-white truncate">
                             {streamerMode ? 'Profile' : profile.name}
                           </span>
                           {profile.region && (
-                            <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-white/[0.08] text-text-muted">
+                            <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-white/[0.08] text-text-muted shrink-0">
                               {profile.region}
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 text-[10px] text-text-dim truncate">
-                          <span>{rankText !== 'Unranked' ? rankText : (profile.riotId || 'No Riot ID set')}</span>
+                        <div className="flex items-center gap-1.5 text-[10px] text-text-dim min-w-0">
+                          <span className="truncate">{rankText !== 'Unranked' ? rankText : (profile.riotId || 'No Riot ID set')}</span>
                           {status?.saved ? (
-                            <span className="text-emerald-400 font-bold" title="Saved Riot session is ready">· Ready</span>
+                            <span className="text-emerald-400 font-bold shrink-0 whitespace-nowrap" title="Saved Riot session is ready">· Ready</span>
                           ) : status?.expired ? (
-                            <span className="text-amber-400 font-bold" title="Saved login expired">· Needs Login</span>
+                            <span className="text-cyan-300 font-bold shrink-0 whitespace-nowrap" title="Saved login expired">· Needs Login</span>
                           ) : (
-                            <span className="text-text-dim/60 font-medium" title="Login not saved. Selecting will open Riot sign-in.">· Not Saved</span>
+                            <span className="text-text-dim/60 font-medium shrink-0 whitespace-nowrap" title="Login not saved. Selecting will open Riot sign-in.">· Not Saved</span>
                           )}
                         </div>
                       </div>
@@ -355,7 +413,7 @@ export default function AccountSwitcherPopover({
                 }}
                 className="w-full px-3 py-1.5 rounded-xl bg-hextech-gold/15 hover:bg-hextech-gold/25 text-hextech-gold border border-hextech-gold/30 text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <span>Manage All Accounts in Hub &rarr;</span>
+                <span>Manage accounts &rarr;</span>
               </button>
             )}
             <div className="text-[10px] text-text-dim px-1 flex items-center gap-1.5 leading-tight">

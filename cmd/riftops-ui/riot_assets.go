@@ -148,3 +148,38 @@ func buildProfileBackgroundSkins(inventoryJSON, catalogueJSON []byte) ([]profile
 	})
 	return result, nil
 }
+
+func resolveSkinMetadataByID(championJSON []byte, skinID int) (profileBackgroundSkin, bool) {
+	if skinID <= 0 || len(championJSON) == 0 {
+		return profileBackgroundSkin{}, false
+	}
+	skins, err := decodeSkinObjects(championJSON)
+	if err != nil {
+		return profileBackgroundSkin{}, false
+	}
+	for _, entry := range skins {
+		id := jsonNumber(entry["id"])
+		if id == 0 {
+			id = jsonNumber(entry["skinId"])
+		}
+		if id != skinID {
+			continue
+		}
+		name, _ := entry["name"].(string)
+		preview := validLCUAssetPath(entry["uncenteredSplashPath"])
+		splash := validLCUAssetPath(entry["splashPath"])
+		if preview == "" {
+			preview = splash
+		}
+		if splash == "" {
+			splash = preview
+		}
+		return profileBackgroundSkin{
+			ID:               skinID,
+			Name:             strings.TrimSpace(name),
+			PreviewAssetPath: preview,
+			SplashAssetPath:  splash,
+		}, true
+	}
+	return profileBackgroundSkin{}, false
+}

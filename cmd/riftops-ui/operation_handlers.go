@@ -908,7 +908,7 @@ func containsTarget(value any, target string) bool {
 			}
 		}
 	case map[string]any:
-		for _, key := range []string{"id", "pid", "summonerId", "jid", "lootId"} {
+		for _, key := range []string{"id", "pid", "puuid", "summonerId", "jid", "lootId"} {
 			if stringValue, ok := current[key].(string); ok && stringValue == target {
 				return true
 			}

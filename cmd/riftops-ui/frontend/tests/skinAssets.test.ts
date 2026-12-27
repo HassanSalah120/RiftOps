@@ -6,7 +6,8 @@ import {
   getCachedWorkingIndex,
   setCachedWorkingIndex,
   clearWorkingSourceCache,
-} from '../src/skinAssets.ts';
+} from '../src/lib/skinAssets.ts';
+import { ddProfileIcon } from '../src/api/ddragon.ts';
 
 test('resolveChampionAlias handles special DDragon exceptions and irregular champion names', () => {
   assert.equal(resolveChampionAlias('Wukong', 62), 'MonkeyKing');
@@ -61,4 +62,11 @@ test('workingSourceIndexCache stores and clears indices per view mode', () => {
   clearWorkingSourceCache();
   assert.equal(getCachedWorkingIndex('list', 103001), 0);
   assert.equal(getCachedWorkingIndex('grid', 103001), 0);
+});
+
+test('ddProfileIcon routes profile icons through local disk-cached proxy and rejects invalid IDs', () => {
+  assert.equal(ddProfileIcon('15.9.1', 29), '/api/ddragon/profile-icon?id=29&version=15.9.1');
+  assert.equal(ddProfileIcon('', 0), '/api/ddragon/profile-icon?id=0');
+  assert.equal(ddProfileIcon('15.9.1', -1), '');
+  assert.equal(ddProfileIcon('15.9.1', Number.NaN), '');
 });

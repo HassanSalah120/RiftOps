@@ -11,11 +11,11 @@
 - [ ] Refactoring or performance optimization
 - [ ] Documentation update
 
-## Ban-Safety & Architecture Checklist
-- [ ] **Zero Memory Hooking**: Change does not read or write `League of Legends.exe` process memory.
-- [ ] **Zero In-Game Overlays**: Does not hook DirectX, Vulkan, or graphics swapchains.
-- [ ] **Official LCU Only**: Interacts exclusively with local Riot HTTP/WebSocket APIs on localhost.
-- [ ] **Zero Cloud Telemetry**: Does not transmit summoner identities, credentials, or telemetry to external servers.
+## Architecture checklist
+- [ ] **No game-memory access**: Change does not attach to `League of Legends.exe` or read or write its memory.
+- [ ] **No in-game overlays**: Does not hook DirectX, Vulkan, or graphics swapchains, and does not inject into the League client UI.
+- [ ] **Feature boundary**: League actions use the local client API or the live-game API. Chat-presence changes stay in the loopback proxy. See `SAFE_FEATURES.md`.
+- [ ] **No analytics**: Does not upload account data, credentials, or telemetry to a RiftOps server. A new phone route is added to `remoteCapabilities` on purpose, or it stays desktop-only.
 
 ## Testing & Verification
 - [ ] Go tests pass: `go test ./...`

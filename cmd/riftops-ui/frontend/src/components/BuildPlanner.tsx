@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bookmark, Check, ExternalLink, Search, Trash2 } from 'lucide-react';
-import { normalizeBuildItems, type BuildItem, type BuildPlan } from '../buildPlanner';
-import { externalBuildURL } from '../externalURL';
+import { EmptyState } from './DesignPrimitives';
+import { normalizeBuildItems, type BuildItem, type BuildPlan } from '../lib/buildPlanner';
+import { externalBuildURL } from '../lib/externalURL';
 
 const STORAGE_KEY = 'riftops.buildPlans';
 
@@ -79,7 +80,7 @@ export default function BuildPlanner({ championId, championName, fallbackChampio
   return <section className="play-flow__build-planner" aria-labelledby="build-planner-title">
     <div className="play-flow__build-header"><div><span><Bookmark /> BUILD MEMORY</span><h4 id="build-planner-title">Fallback-safe item plans</h4><p>Keep a six-item reference for your primary and fallback pick. This is local planning; League item inventory is never mutated.</p></div><small>{selected.length}/6</small></div>
     <div className="play-flow__build-targets"><button type="button" className={target === 'primary' ? 'is-selected' : ''} onClick={() => setTarget('primary')} disabled={!championId}><span>PRIMARY</span><strong>{championName || 'Choose a pick'}</strong></button><button type="button" className={target === 'fallback' ? 'is-selected' : ''} onClick={() => setTarget('fallback')} disabled={!fallbackChampionId}><span>FALLBACK</span><strong>{fallbackChampionName || 'Choose a fallback'}</strong></button></div>
-    <div className="play-flow__build-selected">{selectedItems.length ? selectedItems.map((item, index) => <button type="button" key={`${item.id}-${index}`} title="Remove item" onClick={() => setSelected((current) => current.filter((_, itemIndex) => itemIndex !== index))}><span>{index + 1}</span><strong>{item.name}</strong><Trash2 /></button>) : <p>No items saved for this pick yet.</p>}</div>
+    <div className="play-flow__build-selected">{selectedItems.length ? selectedItems.map((item, index) => <button type="button" key={`${item.id}-${index}`} title="Remove item" onClick={() => setSelected((current) => current.filter((_, itemIndex) => itemIndex !== index))}><span>{index + 1}</span><strong>{item.name}</strong><Trash2 /></button>) : <EmptyState size="compact" icon={Bookmark} title="No items planned" description="Search below to save up to six reference items for this champion." />}</div>
     <div className="play-flow__build-search"><Search /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search an item to add…" aria-label="Search build items" />{matches.length > 0 && <div className="play-flow__build-results">{matches.map((item) => <button type="button" key={item.id} onClick={() => addItem(item.id)} disabled={selected.includes(item.id) || selected.length >= 6}><span>{item.name}</span>{selected.includes(item.id) ? <Check /> : <small>{item.id}</small>}</button>)}</div>}</div>
     <div className="play-flow__build-footer"><span>{plans[key] ? `Saved ${new Date(plans[key].updatedAt).toLocaleDateString()}` : 'Not saved yet'}</span><div className="play-flow__build-links">{opggURL && <a href={opggURL} target="_blank" rel="noopener noreferrer"><ExternalLink />OP.GG</a>}{uggURL && <a href={uggURL} target="_blank" rel="noopener noreferrer"><ExternalLink />U.GG</a>}<button type="button" className="btn-secondary" onClick={save} disabled={!targetId || selected.length === 0}>Save item plan</button></div></div>
   </section>;
